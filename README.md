@@ -1,2 +1,185 @@
 # DropOff
 
+A peer-to-peer file transfer app for devices on the same local network, inspired by AirDrop and LocalSend. Written in C (C11) for Linux using raw POSIX sockets: UDP broadcast for discovery, TCP for the file transfer, SHA-256 to verify every file.
+
+Course project for [course name]. Team: [M1], [M2], [M3], [M4], [M5].
+
+---
+
+## 1. What it does
+
+1. **Discover:** a device broadcasts `DISCOVER` over UDP; other DropOff devices answer with `ANNOUNCE` (nickname, device ID, TCP port, IPv4).
+2. **Pair:** you pick a discovered device by nickname and it is saved to a local address book, so later transfers skip discovery.
+3. **Send:** the sender opens a TCP connection and sends `OFFER` (file name and size). The receiver is prompted and replies `ACCEPT` or `DECLINE`.
+4. **Transfer:** the file moves in chunks, with live progress on both sides.
+5. **Verify:** the sender ends with `FINISH` (SHA-256). The receiver re-hashes the file and replies `SUCCESS` or `ERROR`.
+
+Scope notes:
+- Linux to Linux only (developed on Ubuntu; other distributions that have gcc and OpenSSL should work).
+- Encryption (TLS) is **not** required by the instructor. It is a stretch goal only.
+- No high-level file-transfer or networking libraries. Sockets only.
+
+---
+
+## 2. Setup
+
+### Requirements (Ubuntu / Debian)
+
+```bash
+sudo apt update
+sudo apt install build-essential git libssl-dev valgrind gdb wireshark
+```
+
+Fedora: `sudo dnf install gcc make git openssl-devel valgrind gdb wireshark`
+
+Windows or macOS teammates: use a Linux VM with a **bridged** network adapter (NAT mode hides the VM from other devices). WSL2 networking often blocks broadcast, so avoid it for testing discovery.
+
+### Clone and build
+
+```bash
+git clone [repo URL]
+cd dropoff
+make            # normal build  -> build/dropoff
+make debug      # -g -O0 build for GDB
+make asan       # AddressSanitizer build, use while developing
+make clean
+```
+
+### Open the firewall (both devices)
+
+```bash
+sudo ufw allow 45454/udp   # discovery
+sudo ufw allow 45455/tcp   # transfer
+```
+
+If you use `firewalld` or `nftables`, open the same ports there. Many "it works on my laptop but not yours" problems are the firewall.
+
+### Network
+
+Use a network that allows device-to-device traffic. Campus Wi-Fi often has client isolation, which blocks broadcast. A **phone hotspot** or a small router works. If discovery is blocked, use the manual fallback (`connect <ip> <port>`).
+
+---
+
+## 3. Running it
+
+Run on two machines on the same network:
+
+```bash
+./build/dropoff --name alice
+./build/dropoff --name bob
+```
+
+Example commands inside the program (these may change slightly, so check `help`):
+
+| Command | What it does |
+|---|---|
+| `discover` | Broadcast DISCOVER and list devices that answer |
+| `peers` | List discovered and paired devices |
+| `pair <nickname>` | Save a discovered device to the address book |
+| `unpair <nickname>` | Remove a paired device |
+| `send <nickname> <file>` | Send a file to a paired or discovered device |
+| `connect <ip> <port> <file>` | Manual fallback when discovery is blocked |
+| `accept` / `decline` | Answer an incoming offer |
+| `help`, `quit` | |
+
+Files are saved to `~/DropOff/` by default. Settings and the address book live in `~/.dropoff/`.
+
+---
+
+## 4. Repository map
+
+```
+dropoff/
+├── README.md          this file
+├── Makefile           build targets: all, debug, asan, test, clean
+├── docs/
+│   ├── protocol.md    protocol spec: the single source of truth (M1)
+│   ├── captures/      Wireshark .pcapng files and annotated screenshots
+│   └── report/        report drafts, test results
+├── include/           header files, one per module
+├── src/               C source files, one per module
+├── tests/             test scripts and sample files
+└── build/             compiled output (git-ignored)
+```
+
+### Modules and owners
+
+| Module | Files | Owner | Purpose |
+|---|---|---|---|
+| Protocol spec | `docs/protocol.md` | M1 | Message formats, ports, error codes |
+| Discovery | `discovery.c/.h` | M1 | DISCOVER/ANNOUNCE, peer list, rediscovery |
+| Sender | `sender.c/.h` | M2 | TCP client, OFFER, chunk loop, FINISH, CANCEL |
+| Receiver | `receiver.c/.h` | M3 | TCP listener (pthreads), prompt, save file, safe names, disk check |
+| Framing | `proto.c/.h`, `net.c/.h` | M4 | Header pack/unpack, `send_all` / `recv_all` |
+| Integrity and pairing | `hash.c/.h`, `peers.c/.h` | M4 | SHA-256, address book on disk |
+| CLI and build | `main.c`, `cli.c/.h`, `Makefile` | M5 | Commands, integration, Makefile |
+| Tests and docs | `tests/`, `docs/` | M5 | Test plan, Wireshark, report, demo |
+
+Task assignments and progress are in the **DropOff Task Tracker** spreadsheet. Task IDs look like `T07`.
+
+---
+
+## 5. Team workflow
+
+- **Spec first.** If a message format changes, edit `docs/protocol.md` first and tell everyone. Never change a wire format only in code.
+- **Own your module.** Do not edit another person's module. Ask the owner, or open a pull request they review.
+- **Branch per task:** `git checkout -b T12-chunk-send`. Do not commit directly to `main`.
+- **Commit messages:** `T12: send file in 64 KiB chunks`. Small, frequent commits.
+- **Pull requests:** another teammate reviews. M5 merges and runs the integration build.
+- **Merge daily.** Integration problems grow when branches live for days.
+- **Before opening a PR:**
+  ```bash
+  make asan && ./tests/run_tests.sh     # no warnings, no sanitizer errors
+  ```
+- **Daily check-in:** 10 minutes. Say what is done, what is next, what is blocked. Update the tracker.
+
+---
+
+## 6. Code rules (short version)
+
+- Use fixed-width types (`uint16_t`, `uint32_t`, `uint64_t`) and network byte order (`htons`, `htonl`) for everything on the wire.
+- **Never send a raw `struct`.** Write fields into a buffer one by one.
+- TCP is a byte stream. Always use `recv_all` / `send_all` from `net.c`, never a bare `recv()` or `send()` for protocol data.
+- Check every return value (`socket`, `bind`, `recv`, `fopen`, `malloc`).
+- Bounded buffers only: `snprintf`, never `sprintf` or `strcpy`.
+- Strip path components from incoming file names (`../../x` becomes `x`).
+- Compiler flags: `-std=c11 -Wall -Wextra`. Fix warnings, do not ignore them.
+- Free what you allocate and close every file descriptor. `make asan` and Valgrind must be clean.
+
+---
+
+## 7. Testing and debugging
+
+```bash
+make test                         # runs tests/run_tests.sh
+valgrind --leak-check=full ./build/dropoff --name test
+sha256sum original.bin received.bin   # should match
+```
+
+Wireshark filters:
+- Discovery: `udp.port == 45454`
+- Transfer: `tcp.port == 45455`
+
+Capture on the interface connected to your hotspot or router (not `lo`), and save captures to `docs/captures/`. Test scenarios to cover: small and large files, 0-byte file, decline, cancel mid-transfer, unplug network mid-transfer, disk full, corrupted file (hash mismatch), two transfers at once, and Ubuntu to another distribution.
+
+---
+
+## 8. Troubleshooting
+
+| Problem | Likely cause and fix |
+|---|---|
+| No devices found | Firewall blocks UDP 45454, or the network isolates clients. Open the ports, or try a phone hotspot. |
+| Device found but connection fails | TCP port blocked, or stale IP. Re-run `discover`. |
+| VM is never discovered | VM adapter is NAT. Switch it to **bridged**. |
+| `fatal error: openssl/evp.h: No such file` | Install `libssl-dev` (or `openssl-devel` on Fedora). |
+| Program dies with no message when peer disconnects | `SIGPIPE`. Use `send(..., MSG_NOSIGNAL)`. |
+| File saved but SHA mismatch | Usually a partial `recv()` bug. Check that chunks are read with `recv_all`. |
+| "Address already in use" after a crash | Wait a moment, or set `SO_REUSEADDR` before `bind()`. |
+
+---
+
+## 9. References
+
+- LocalSend protocol v2.2: https://github.com/localsend/protocol
+- Apple Inc. (2021). AirDrop security. https://support.apple.com/guide/security/sec2261183f4
+- Beej's Guide to Network Programming: https://beej.us/guide/bgnet/
