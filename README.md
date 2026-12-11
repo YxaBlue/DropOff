@@ -19,6 +19,34 @@ Scope notes:
 - Encryption (TLS) is **not** required by the instructor. It is a stretch goal only.
 - No high-level file-transfer or networking libraries. Sockets only.
 
+### TODO
+
+- [ ] Connect the menu options to pairing, sending, and receiving
+- [ ] Set a device nickname and handle duplicate nicknames
+- [ ] Define protocol messages, framing, ports, and error codes
+- [ ] Broadcast `DISCOVER` over UDP and reply with `ANNOUNCE`
+- [ ] Display discovered devices and let the user select one to pair
+- [ ] Save paired devices to disk and load them on startup
+- [ ] List paired devices and remove a pairing
+- [ ] Rediscover a paired device when its address changes
+- [ ] Allow a manual IPv4 address and port when discovery is unavailable
+- [ ] Select a recipient and file, and check that the file can be read
+- [ ] Listen for incoming TCP connections
+- [ ] Exchange `OFFER`, `ACCEPT`, and `DECLINE` messages
+- [ ] Send and receive file chunks, handling partial socket reads and writes
+- [ ] Show transfer progress on both devices
+- [ ] Save incoming files with safe filenames and check available disk space
+- [ ] Verify SHA-256 checksums and exchange `FINISH`, `SUCCESS`, or `ERROR`
+- [ ] Support cancelling a transfer with `CANCEL`
+- [ ] Handle timeouts, lost connections, and file errors
+- [ ] Support listening and multiple transfers concurrently with pthreads
+  (optional).
+- [ ] Add TLS encryption (optional)
+- [ ] Test empty, small, and large files, declined/cancelled transfers,
+  and failure cases
+- [ ] Verify transfers between two Linux machines
+- [ ] Document the protocol and capture discovery and transfer traffic in Wireshark
+
 ---
 
 ## 2. Setup
