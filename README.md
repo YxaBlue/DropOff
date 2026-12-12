@@ -21,29 +21,35 @@ Scope notes:
 
 ### TODO
 
-- [ ] Connect the menu options to pairing, sending, and receiving
+- [x] Connect the menu options to sending and receiving
+- [ ] Connect the menu option to pairing
 - [ ] Set a device nickname and handle duplicate nicknames
-- [ ] Define protocol messages, framing, ports, and error codes
+- [x] Define transfer message types, framing, TCP port, and `SUCCESS` / `ERROR` results
+- [ ] Define discovery message framing and UDP port
 - [ ] Broadcast `DISCOVER` over UDP and reply with `ANNOUNCE`
 - [ ] Display discovered devices and let the user select one to pair
 - [ ] Save paired devices to disk and load them on startup
 - [ ] List paired devices and remove a pairing
 - [ ] Rediscover a paired device when its address changes
 - [ ] Allow a manual IPv4 address and port when discovery is unavailable
-- [ ] Select a recipient and file, and check that the file can be read
-- [ ] Listen for incoming TCP connections
-- [ ] Exchange `OFFER`, `ACCEPT`, and `DECLINE` messages
-- [ ] Send and receive file chunks, handling partial socket reads and writes
+- [x] Select a file and check that it can be read
+- [ ] Select a recipient instead of using the temporary localhost address
+- [x] Listen for incoming TCP connections
+- [x] Exchange `OFFER`, `ACCEPT`, and `DECLINE` messages
+- [x] Send and receive file chunks, handling partial socket reads and writes
 - [ ] Show transfer progress on both devices
-- [ ] Save incoming files with safe filenames and check available disk space
-- [ ] Verify SHA-256 checksums and exchange `FINISH`, `SUCCESS`, or `ERROR`
+- [x] Save incoming files with safe filenames without overwriting existing files
+- [ ] Check available disk space before accepting a file
+- [x] Verify SHA-256 checksums and exchange `FINISH`, `SUCCESS`, or `ERROR`
 - [ ] Support cancelling a transfer with `CANCEL`
-- [ ] Handle timeouts, lost connections, and file errors
+- [x] Handle detected connection loss and file errors, removing incomplete or unverified files
+- [ ] Add timeouts to detect stalled connections
 - [ ] Support listening and multiple transfers concurrently with pthreads
   (optional).
 - [ ] Add TLS encryption (optional)
-- [ ] Test empty, small, and large files, declined/cancelled transfers,
-  and failure cases
+- [x] Test empty, small, and multi-chunk files, declined transfers, checksum mismatches,
+  and incomplete transfers on localhost
+- [ ] Test cancelled transfers and remaining failure cases
 - [ ] Verify transfers between two Linux machines
 - [ ] Document the protocol and capture discovery and transfer traffic in Wireshark
 
