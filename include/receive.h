@@ -1,7 +1,7 @@
 #ifndef DROPOFF_RECEIVE_H
 #define DROPOFF_RECEIVE_H
 
-// Incoming file transfers.
+// Receives an incoming file from a sender instance over TCP
 void receive_file(void);
 
 #endif // DROPOFF_RECEIVE_H
