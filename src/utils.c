@@ -4,8 +4,10 @@
 #include <string.h>
 #include <errno.h>
 #include <stdint.h>
+#include <openssl/evp.h>
 #include <sys/socket.h>
 
+// Read a nonempty path, discarding oversized input
 int read_path(const char* prompt, char* path, size_t capacity) {
 	// Display the prompt before waiting for the user to enter a path
 	printf("%s", prompt);
@@ -46,6 +48,7 @@ int read_path(const char* prompt, char* path, size_t capacity) {
 	return 1;
 }
 
+// Send all bytes even when the socket accepts only part of a message
 int send_bytes(int connection, const void* data, size_t length) {
 	// Keep sending until every byte has been delivered to the socket
 	const unsigned char* bytes = data;
@@ -77,12 +80,97 @@ int send_bytes(int connection, const void* data, size_t length) {
 	return 1;
 }
 
+// Receive exactly the requested number of bytes
+int receive_bytes(int connection, void* data, size_t length) {
+	unsigned char* bytes = data;
+	size_t offset = 0;
+	while (offset < length) {
+		// Read the bytes still needed to fill the buffer
+		ssize_t count = recv(connection, bytes + offset, length - offset, 0);
+
+		// Retry the read if a signal interrupts it
+		if (count < 0 && errno == EINTR)
+			continue;
+
+		// Report a socket error and stop reading
+		if (count < 0) {
+			perror("Unable to receive data");
+			return 0;
+		}
+
+		// Reject a connection that ends before all expected bytes arrive
+		if (count == 0) {
+			fprintf(stderr, "Connection ended before all expected bytes arrived.\n");
+			return 0;
+		}
+
+		// Advance past the bytes already received
+		offset += (size_t)count;
+	}
+
+	return 1;
+}
+
+// Calculate SHA-256 from the beginning of an open file
+int file_sha256(FILE* file, unsigned char digest[SHA256_LEN]) {
+	// Seek to the beginning before hashing the file contents
+	if (fseek(file, 0, SEEK_SET) != 0) {
+		perror("Unable to seek file for SHA-256");
+		return 0;
+	}
+
+	// Allocate and initialize the SHA-256 calculation
+	EVP_MD_CTX* context = EVP_MD_CTX_new();
+	if (context == NULL) {
+		fprintf(stderr, "Unable to allocate SHA-256 context.\n");
+		return 0;
+	}
+
+	// Initialize the digest context to calculate SHA-256
+	int success = EVP_DigestInit_ex(context, EVP_sha256(), NULL) == 1;
+
+	// Hash each chunk while checking file and digest errors
+	unsigned char buffer[16384];
+	while (success) {
+		size_t count = fread(buffer, 1, sizeof(buffer), file);
+		if (ferror(file)) {
+			perror("Unable to read file for SHA-256");
+			EVP_MD_CTX_free(context);
+			return 0;
+		}
+
+		// Stop reading when the end of the file is reached
+		if (count == 0)
+			break;
+
+		// Add the current file chunk to the checksum calculation
+		success = EVP_DigestUpdate(context, buffer, count) == 1;
+	}
+
+	unsigned int length = 0;
+
+	// Finalize the checksum if hashing has succeeded
+	if (success)
+		success = EVP_DigestFinal_ex(context, digest, &length) == 1 && length == SHA256_LEN;
+
+	// Release the digest context regardless of success or failure
+	EVP_MD_CTX_free(context);
+
+	// Report a failed checksum calculation
+	if (!success)
+		fprintf(stderr, "Unable to calculate SHA-256 checksum.\n");
+
+	return success;
+}
+
+// Send a message type as a single byte
 int send_message_type(int connection, enum MessageType type) {
 	// Encode the message type without relying on the enum storage size
 	uint8_t value = (uint8_t)type;
 	return send_bytes(connection, &value, sizeof(value));
 }
 
+// Read and validate a single message type byte
 int receive_message_type(int connection, enum MessageType* type) {
 	// Read one message type byte and retry if a signal interrupts the read
 	uint8_t value;
@@ -96,6 +184,8 @@ int receive_message_type(int connection, enum MessageType* type) {
 		perror("Unable to receive message type");
 		return 0;
 	}
+
+	// Reject a connection that ends before the message type arrives
 	if (received == 0) {
 		fprintf(stderr, "Connection ended before the message type arrived.\n");
 		return 0;
@@ -111,6 +201,7 @@ int receive_message_type(int connection, enum MessageType* type) {
 	return 1;
 }
 
+// Read one message line without consuming bytes from the next message
 int receive_line(int connection, char* line, size_t capacity) {
 	// Read up to a newline while leaving room for the string terminator
 	size_t length = 0;

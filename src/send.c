@@ -3,6 +3,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
@@ -13,7 +14,7 @@
 #define SOURCE_PATH_LEN 4096
 #define SEND_BUFFER_LEN 16384
 
-static void send_contents(FILE*, int, const char*);
+static void send_contents(FILE*, int, const char*, uintmax_t);
 
 void send_file(void) {
 	// Ask the user which file to send
@@ -70,7 +71,7 @@ void send_file(void) {
 	}
 
 	// Send the file offer and contents to the receiver
-	send_contents(file, connection, filename);
+	send_contents(file, connection, filename, (uintmax_t)information.st_size);
 
 	// Release the source file and connection after the attempt
 	close(connection);
@@ -78,11 +79,22 @@ void send_file(void) {
 }
 
 // Handle the file offer and transfer the accepted file contents
-static void send_contents(FILE* file, int connection, const char* filename) {
-	// Offer the original filename before sending any file contents
+static void send_contents(FILE* file, int connection, const char* filename, uintmax_t file_size) {
+	// Calculate the reference checksum before transferring the source file
+	unsigned char digest[SHA256_LEN];
+	if (!file_sha256(file, digest)) return;
+	if (fseek(file, 0, SEEK_SET) != 0) {
+		perror("Unable to rewind source file");
+		return;
+	}
+
+	// Offer the original filename and byte count before sending contents
+	char size_line[32];
+	int size_length = snprintf(size_line, sizeof(size_line), "%" PRIuMAX "\n", file_size);
 	if (!send_message_type(connection, OFFER) ||
 	    !send_bytes(connection, filename, strlen(filename)) ||
-	    !send_bytes(connection, "\n", 1))
+	    !send_bytes(connection, "\n", 1) ||
+	    !send_bytes(connection, size_line, (size_t)size_length))
 		return;
 
 	// Wait for the receiver to accept or decline the offered file
@@ -110,23 +122,35 @@ static void send_contents(FILE* file, int connection, const char* filename) {
 
 	// Read the source file and send its contents in chunks
 	unsigned char buffer[SEND_BUFFER_LEN];
-	while (true) {
-		size_t count = fread(buffer, 1, SEND_BUFFER_LEN, file);
+	uintmax_t remaining = file_size;
+	while (remaining > 0) {
+		size_t wanted = remaining < sizeof(buffer) ? (size_t)remaining : sizeof(buffer);
+		size_t count = fread(buffer, 1, wanted, file);
 		if (ferror(file)) {
 			perror("Unable to read source file");
 			return;
 		}
 
-		// Stop reading when the end of the file is reached
-		if (count == 0)
-			break;
+		// Reject a source file that ends before its declared size
+		if (count == 0) {
+			fprintf(stderr, "Source file ended before its declared size.\n");
+			return;
+		}
 
 		// Send every byte in the current file chunk
 		if (!send_bytes(connection, buffer, count))
 			return;
+
+		// Subtract the bytes successfully sent from the remaining total
+		remaining -= count;
 	}
 
-	// Tell the receiver that no more file bytes will follow
+	// Finish the transfer with the reference SHA-256 checksum
+	if (!send_message_type(connection, FINISH) ||
+	    !send_bytes(connection, digest, sizeof(digest)))
+		return;
+
+	// Tell the receiver that no more transfer bytes will follow
 	if (shutdown(connection, SHUT_WR) < 0) {
 		perror("Unable to finish sending file");
 		return;
@@ -138,13 +162,13 @@ static void send_contents(FILE* file, int connection, const char* filename) {
 		return;
 	}
 
-	// Confirm that the receiver saved the file successfully
+	// Confirm that the receiver saved and verified the file
 	if (response == SUCCESS) {
-		printf("File sent and saved by receiver.\n");
+		printf("File sent and verified by receiver using SHA-256.\n");
 	}
-	// Report that the receiver could not save the file
+	// Report that the receiver could not save or verify the file
 	else if (response == ERROR) {
-		fprintf(stderr, "Receiver reported ERROR: unable to save the file.\n");
+		fprintf(stderr, "Receiver reported ERROR: unable to save or verify the file.\n");
 	}
 	// Reject a missing or unexpected transfer result
 	else {

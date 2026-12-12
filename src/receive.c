@@ -3,6 +3,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #define RECEIVE_BUFFER_LEN 16384
 
 static void receive_contents(int, const char*);
+static enum MessageType verify_received_file(int, FILE*);
 
 void receive_file(void) {
 	// Ask the user which existing directory should receive the file
@@ -106,6 +108,25 @@ static void receive_contents(int connection, const char* directory) {
 	if (!receive_line(connection, offered_name, MAX_FILE_NAME_LEN))
 		return;
 
+	// Read and validate the declared byte count before accepting the file
+	char size_line[32];
+	if (!receive_line(connection, size_line, sizeof(size_line))) {
+		send_message_type(connection, ERROR);
+		return;
+	}
+
+	char* end;
+	errno = 0;
+
+	// Convert the declared size and reject invalid or overflowing values
+	uintmax_t file_size = strtoumax(size_line, &end, 10);
+	if (size_line[0] == '\0' || strspn(size_line, "0123456789") != strlen(size_line) ||
+	    errno != 0 || *end != '\0') {
+		fprintf(stderr, "The sender offered an invalid file size.\n");
+		send_message_type(connection, ERROR);
+		return;
+	}
+
 	// Keep only the filename so the sender cannot select another directory
 	const char* filename = strrchr(offered_name, '/');
 	filename = filename == NULL ? offered_name : filename + 1;
@@ -150,7 +171,7 @@ static void receive_contents(int connection, const char* directory) {
 	}
 
 	// Create a new destination file without replacing an existing file
-	FILE* file = fopen(path, "wbx");
+	FILE* file = fopen(path, "w+bx");
 	if (file == NULL) {
 		perror("Unable to create destination file");
 		send_message_type(connection, ERROR);
@@ -170,11 +191,14 @@ static void receive_contents(int connection, const char* directory) {
 		return;
 	}
 
-	// Receive file chunks until the sender ends the stream
+	// Receive exactly the offered byte count before reading FINISH
 	enum MessageType result = ERROR;
 	unsigned char buffer[RECEIVE_BUFFER_LEN];
-	while (true) {
-		ssize_t count = recv(connection, buffer, RECEIVE_BUFFER_LEN, 0);
+	uintmax_t remaining = file_size;
+	while (remaining > 0) {
+		// Limit the read to the file bytes that are still expected
+		size_t wanted = remaining < sizeof(buffer) ? (size_t)remaining : sizeof(buffer);
+		ssize_t count = recv(connection, buffer, wanted, 0);
 
 		// Retry the read if a signal interrupts it
 		if (count < 0 && errno == EINTR) continue;
@@ -185,9 +209,9 @@ static void receive_contents(int connection, const char* directory) {
 			break;
 		}
 
-		// Mark the transfer complete when the sender ends the stream
+		// Reject a stream that ends before the declared file size
 		if (count == 0) {
-			result = SUCCESS;
+			fprintf(stderr, "Connection ended before the complete file arrived.\n");
 			break;
 		}
 
@@ -196,6 +220,14 @@ static void receive_contents(int connection, const char* directory) {
 			perror("Unable to save received file");
 			break;
 		}
+
+		// Subtract the bytes successfully saved from the remaining total
+		remaining -= (size_t)count;
+	}
+
+	// Verify the checksum only after all file bytes have been saved
+	if (remaining == 0) {
+		result = verify_received_file(connection, file);
 	}
 
 	// Close the file and treat any buffered write failure as an error
@@ -206,11 +238,54 @@ static void receive_contents(int connection, const char* directory) {
 
 	// Keep the completed file or remove an incomplete transfer
 	if (result == SUCCESS) {
-		printf("File saved to %s\n", path);
+		printf("SHA-256 verified. File saved to %s\n", path);
 	} else if (remove(path) != 0) {
 		perror("Unable to remove incomplete file");
 	}
 
 	// Send the final success or error flag to the sender
 	send_message_type(connection, result);
+}
+
+// Verify the saved file against the checksum supplied in FINISH
+static enum MessageType verify_received_file(int connection, FILE* file) {
+	enum MessageType message;
+
+	// Read the message type that follows the file contents
+	if (!receive_message_type(connection, &message)) {
+		return ERROR;
+	}
+
+	// Reject a message that does not mark the end of the transfer
+	if (message != FINISH) {
+		fprintf(stderr, "Expected a FINISH message after the file.\n");
+		return ERROR;
+	}
+
+	// Read the complete reference checksum from the sender
+	unsigned char expected[SHA256_LEN];
+	if (!receive_bytes(connection, expected, sizeof(expected))) {
+		return ERROR;
+	}
+
+	// Flush saved bytes before reading the file back for verification
+	if (fflush(file) != 0) {
+		perror("Unable to flush received file");
+		return ERROR;
+	}
+
+	// Calculate the checksum of the saved file
+	unsigned char actual[SHA256_LEN];
+	if (!file_sha256(file, actual)) {
+		return ERROR;
+	}
+
+	// Reject a checksum mismatch before reporting success
+	if (memcmp(expected, actual, SHA256_LEN) != 0) {
+		fprintf(stderr, "SHA-256 checksum mismatch.\n");
+		return ERROR;
+	}
+
+	// Confirm that the saved file matches the reference checksum
+	return SUCCESS;
 }
