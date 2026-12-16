@@ -1,0 +1,350 @@
+#include "cli.h"
+#include "discovery.h"
+#include "peers.h"
+#include "receiver.h"
+#include "sender.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define INPUT_LEN 128
+
+static void print_menu(void);
+static int read_choice(void);
+static int read_input(const char *prompt, char *line, size_t capacity);
+static void print_peers(const struct Peer *peers, int count);
+static int parse_number(const char *text, int low, int high);
+static int parse_manual_target(char *text, struct Peer *target);
+static int ask_manual_target(struct Peer *target);
+static int pick_from_list(const struct Peer *peers, int count, const char *prompt, struct Peer *chosen);
+static int choose_target(struct Peer *target, bool *paired);
+static void action_send(void);
+static void action_receive(const struct Peer *self);
+static void action_discover(void);
+static void action_pairing(void);
+static void pair_peer(const struct Peer *peer);
+
+int cli_run(const struct Peer *self)
+{
+    while (true) {
+        print_menu();
+        int choice = read_choice();
+
+        switch (choice) {
+            case 1:
+                action_send();
+                break;
+            case 2:
+                action_receive(self);
+                break;
+            case 3:
+                action_discover();
+                break;
+            case 4:
+                action_pairing();
+                break;
+            case 0:
+                return 0;
+            default:
+                /* End of input */
+                return -1;
+        }
+        printf("\n");
+    }
+}
+
+static void print_menu(void)
+{
+    printf("DropOff v0.1.0\n\n");
+    printf("What would you like to do?\n\n");
+    printf("  (1) Send a file\n");
+    printf("  (2) Receive a file\n");
+    printf("  (3) Discover devices\n");
+    printf("  (4) Paired devices\n");
+    printf("  (0) Exit\n\n");
+}
+
+/* Read a line; returns 0, or -1 when input ends. An oversized line is reported and read again. */
+static int read_input(const char *prompt, char *line, size_t capacity)
+{
+    while (true) {
+        int result = util_read_line(prompt, line, capacity, -1, NO_CANCEL);
+        if (result == UTIL_OK)
+            return 0;
+        if (result != UTIL_TOO_LONG)
+            return -1;
+        printf("Input is too long.\n");
+    }
+}
+
+/* Convert text to a whole number from low to high, or return -1 */
+static int parse_number(const char *text, int low, int high)
+{
+    char *end;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    if (end == text || errno != 0)
+        return -1;
+    while (*end == ' ' || *end == '\t')
+        end++;
+    if (*end != '\0' || value < low || value > high)
+        return -1;
+    return (int)value;
+}
+
+/* Returns 0 through 4, or -1 when input ends */
+static int read_choice(void)
+{
+    char line[INPUT_LEN];
+    while (true) {
+        if (read_input("> ", line, sizeof(line)) < 0)
+            return -1;
+
+        int choice = parse_number(line, 0, 4);
+        if (choice >= 0)
+            return choice;
+        printf("Invalid input. Enter a number from 0 to 4.\n");
+    }
+}
+
+/* Print a numbered list with the device ID prefix, marking nicknames that appear twice */
+static void print_peers(const struct Peer *peers, int count)
+{
+    for (int i = 0; i < count; i++) {
+        char hex[DEVICE_ID_HEX_LEN + 1];
+        util_hex_encode(peers[i].device_id, hex);
+
+        bool duplicate = false;
+        for (int j = 0; j < count; j++) {
+            if (j != i && strcmp(peers[i].nickname, peers[j].nickname) == 0)
+                duplicate = true;
+        }
+
+        char address[INET_ADDRSTRLEN];
+        if (inet_ntop(AF_INET, &peers[i].address, address, sizeof(address)) == NULL)
+            strcpy(address, "?");
+        printf("  (%d) %s [%.8s]  %s:%u%s\n", i + 1, peers[i].nickname, hex, address,
+               (unsigned)peers[i].port, duplicate ? "  (same name as another device)" : "");
+    }
+}
+
+/* Ask for a number from the list. Returns 1 if chosen, 0 if the user pressed Enter. */
+static int pick_from_list(const struct Peer *peers, int count, const char *prompt,
+                          struct Peer *chosen)
+{
+    while (true) {
+        char line[INPUT_LEN];
+        if (read_input(prompt, line, sizeof(line)) < 0 || line[0] == '\0')
+            return 0;
+
+        int number = parse_number(line, 1, count);
+        if (number > 0) {
+            *chosen = peers[number - 1];
+            return 1;
+        }
+        printf("Choose a number from 1 to %d.\n", count);
+    }
+}
+
+/* Parse "<ip> [port]" into a target; prints the reason when it is not valid */
+static int parse_manual_target(char *text, struct Peer *target)
+{
+    char *address_text = strtok(text, " \t");
+    char *port_text = strtok(NULL, " \t");
+    if (address_text == NULL || strtok(NULL, " \t") != NULL) {
+        printf("Usage: connect <ip> [port]\n");
+        return -1;
+    }
+
+    memset(target, 0, sizeof(*target));
+    if (inet_pton(AF_INET, address_text, &target->address) != 1) {
+        printf("\"%s\" is not a valid IPv4 address.\n", address_text);
+        return -1;
+    }
+
+    int port = DROPOFF_PORT;
+    if (port_text != NULL) {
+        port = parse_number(port_text, 1, 65535);
+        if (port < 0) {
+            printf("The port must be a number from 1 to 65535.\n");
+            return -1;
+        }
+    }
+
+    target->port = (uint16_t)port;
+    return util_copy_text(target->nickname, sizeof(target->nickname), "manual");
+}
+
+/* Ask for an IP address and port when discovery is unavailable */
+static int ask_manual_target(struct Peer *target)
+{
+    while (true) {
+        char line[INPUT_LEN];
+        if (read_input("IP address and optional port (for example 192.168.1.42 45455): ", line,
+                       sizeof(line)) < 0 || line[0] == '\0')
+            return -1;
+        if (parse_manual_target(line, target) == 0)
+            return 0;
+    }
+}
+
+/* Choose where to send: a paired device, a discovered one, or a typed address.
+ * Returns 0 with the target filled in, or -1 if the user cancelled. */
+static int choose_target(struct Peer *target, bool *paired)
+{
+    struct Peer book[MAX_PEERS];
+    int book_count = peers_load(book, MAX_PEERS);
+    if (book_count < 0)
+        book_count = 0;
+
+    while (true) {
+        printf("\nSend to:\n");
+        if (book_count > 0) {
+            printf("Paired devices:\n");
+            print_peers(book, book_count);
+        } else {
+            printf("  No paired devices yet.\n");
+        }
+        printf("  (d) Discover nearby devices\n  (m) Enter an IP address\n\n");
+
+        char line[INPUT_LEN];
+        if (read_input("Enter a number, d, m, or press Enter to cancel: ", line, sizeof(line)) < 0 ||
+            line[0] == '\0')
+            return -1;
+
+        if (strcmp(line, "d") == 0) {
+            struct Peer found[MAX_PEERS];
+            printf("Searching for devices for about 2 seconds...\n");
+            fflush(stdout);
+            int count = discovery_find(found, MAX_PEERS);
+            if (count <= 0) {
+                printf("No devices found.\n");
+                continue;
+            }
+            print_peers(found, count);
+            if (pick_from_list(found, count, "Enter a number, or press Enter to go back: ", target)) {
+                *paired = false;
+                return 0;
+            }
+            continue;
+        }
+
+        /* "m" asks for the address; "connect <ip> [port]" does the same in one line */
+        if (strcmp(line, "m") == 0) {
+            if (ask_manual_target(target) == 0) {
+                *paired = false;
+                return 0;
+            }
+            continue;
+        }
+        if (strncmp(line, "connect ", 8) == 0) {
+            if (parse_manual_target(line + 8, target) == 0) {
+                *paired = false;
+                return 0;
+            }
+            continue;
+        }
+
+        int number = parse_number(line, 1, book_count);
+        if (number > 0) {
+            *target = book[number - 1];
+            *paired = true;
+            return 0;
+        }
+        printf("Invalid choice.\n");
+    }
+}
+
+static void action_send(void)
+{
+    struct Peer target;
+    bool paired = false;
+    if (choose_target(&target, &paired) < 0)
+        return;
+
+    char path[PATH_BUF_LEN];
+    if (read_input("File to send: ", path, sizeof(path)) < 0 || path[0] == '\0') {
+        printf("No file selected.\n");
+        return;
+    }
+
+    sender_send_file(&target, paired, path);
+}
+
+static void action_receive(const struct Peer *self)
+{
+    receiver_run(self);
+}
+
+/* Save a discovered device to the address book */
+static void pair_peer(const struct Peer *peer)
+{
+    if (peers_add(peer) == 0)
+        printf("Paired with %s.\n", peer->nickname);
+}
+
+static void action_discover(void)
+{
+    struct Peer found[MAX_PEERS];
+    printf("Searching for devices for about 2 seconds...\n");
+    fflush(stdout);
+
+    int count = discovery_find(found, MAX_PEERS);
+    if (count < 0)
+        return;
+    if (count == 0) {
+        printf("No devices found. Make sure the other device is in receive mode on the same network.\n");
+        return;
+    }
+
+    printf("\nDevices found:\n");
+    print_peers(found, count);
+    printf("\n");
+
+    struct Peer chosen;
+    if (pick_from_list(found, count, "Enter a number to pair with a device, or press Enter to go back: ",
+                       &chosen))
+        pair_peer(&chosen);
+}
+
+static void action_pairing(void)
+{
+    while (true) {
+        struct Peer book[MAX_PEERS];
+        int count = peers_load(book, MAX_PEERS);
+        if (count < 0)
+            return;
+
+        printf("\nPaired devices:\n");
+        if (count == 0)
+            printf("  None yet.\n");
+        else
+            print_peers(book, count);
+        printf("\n  (d) Discover and pair a device\n  (r) Remove a pairing\n\n");
+
+        char line[INPUT_LEN];
+        if (read_input("Enter d, r, or press Enter to go back: ", line, sizeof(line)) < 0 ||
+            line[0] == '\0')
+            return;
+
+        if (strcmp(line, "d") == 0) {
+            action_discover();
+        } else if (strcmp(line, "r") == 0) {
+            struct Peer chosen;
+            if (count == 0) {
+                printf("There is nothing to remove.\n");
+            } else if (pick_from_list(book, count, "Number to remove, or press Enter to go back: ",
+                                      &chosen)) {
+                if (peers_remove(chosen.device_id) == 0)
+                    printf("Removed %s.\n", chosen.nickname);
+                else
+                    printf("Unable to remove %s.\n", chosen.nickname);
+            }
+        } else {
+            printf("Invalid choice.\n");
+        }
+    }
+}

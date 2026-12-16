@@ -1,103 +1,52 @@
+#include "cli.h"
+#include "peers.h"
+#include "util.h"
+
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdbool.h>
-#include <ctype.h>
-#include <errno.h>
 #include <string.h>
-#include "send.h"
-#include "receive.h"
 
-void print_menu(void);
-int accept_input(void);
-
-int main(void) {
-	bool running = true;
-
-	while (running) {
-		print_menu();
-		int selection = accept_input();
-
-		switch (selection) {
-			case 1:
-				send_file();
-				break;
-			case 2:
-				receive_file();
-				break;
-			case 3:
-				break;
-			case 4:
-				break;
-			case 0:
-			case -1:
-				running = false;
-				break;
-		}
-	}
-
-	return ferror(stdin) ? EXIT_FAILURE : EXIT_SUCCESS;
+static void print_usage(const char *program)
+{
+    printf("Usage: %s [--name <nickname>]\n\n", program);
+    printf("  --name <nickname>   Set this device's nickname (1 to %d letters, digits, '.', '_' or '-').\n"
+           "                      It is saved in ~/.dropoff/self.conf.\n", MAX_NICKNAME_LEN);
 }
 
-// Prints main menu text to the user
-void print_menu() {
-	printf("DropOff v0.1.0\n\n");
-	printf("What would you like to do?\n\n");
-	printf("  (1) Send a file\n");
-	printf("  (2) Receive a file\n");
-	printf("  (3) Discover devices\n");
-	printf("  (4) Pair a device\n");
-	printf("  (0) Exit\n\n");
-}
+int main(int argc, char **argv)
+{
+    const char *name = NULL;
 
-// Returns 0 through 4, or -1 when input ends or cannot be read
-int accept_input(void) {
-	char input[64];
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            print_usage(argv[0]);
+            return EXIT_SUCCESS;
+        }
 
-	while (true) {
-		printf("> ");
-		fflush(stdout);
+        /* Accept both "--name bob" and "--name=bob" */
+        if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
+            name = argv[++i];
+        } else if (strncmp(argv[i], "--name=", 7) == 0) {
+            name = argv[i] + 7;
+        } else {
+            fprintf(stderr, "Unknown or incomplete option: %s\n\n", argv[i]);
+            print_usage(argv[0]);
+            return EXIT_FAILURE;
+        }
+    }
 
-		// Prompt input from user
-		if (fgets(input, sizeof(input), stdin) == NULL) {
-			// Report a read error when input did not end normally
-			if (ferror(stdin)) {
-				perror("Unable to read input");
-			}
+    if (name != NULL && !util_nickname_is_valid(name)) {
+        fprintf(stderr, "Invalid nickname \"%s\". Use 1 to %d letters, digits, '.', '_' or '-'.\n",
+                name, MAX_NICKNAME_LEN);
+        return EXIT_FAILURE;
+    }
 
-			return -1;
-		}
+    if (util_install_signals() < 0)
+        return EXIT_FAILURE;
 
-		// Discard an oversized line so it cannot become another selection
-		if (strchr(input, '\n') == NULL && !feof(stdin)) {
-			int ch;
-			while ((ch = getchar()) != '\n' && ch != EOF);
+    struct Peer self;
+    if (peers_load_self(name, &self) < 0)
+        return EXIT_FAILURE;
 
-			// Stop if discarding the oversized input fails
-			if (ferror(stdin)) {
-				perror("Unable to read input");
-				return -1;
-			}
-
-			printf("Invalid input. Enter a number from 0 to 3.\n");
-			continue;
-		}
-
-		// Prepare the end pointer and clear the previous conversion error
-		char* end;
-		errno = 0;
-
-		// Convert the input to a decimal menu selection
-		long selection = strtol(input, &end, 10);
-		if (end != input && errno == 0) {
-			// Skip any whitespace after the number
-			while (isspace((unsigned char)*end))
-				end++;
-
-			// Accept a valid selection with no trailing characters
-			if (*end == '\0' && selection >= 0 && selection <= 3)
-				return (int)selection;
-		}
-
-		printf("Invalid input. Enter a number from 0 to 3.\n");
-	}
+    return cli_run(&self) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
