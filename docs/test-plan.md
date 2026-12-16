@@ -1,3 +1,5 @@
+DO NOT MODIFY THIS
+
 # DropOff test plan (T08)
 
 This plan covers the test environment, the broadcast check that must pass before the demo, and the test cases for every feature. Record results in the table at the end.
@@ -109,5 +111,5 @@ Annotate one screenshot per capture showing where each message starts (see `docs
 | ID | Date | Tester | Machines | Result | Notes |
 |---|---|---|---|---|---|
 | Broadcast check | | | | | |
-| A1–A6 | | | | | |
+| A1–A6, M3–M6, M14, R3, R4 | 2026-12-16 | Automated (`tests/run_tests.sh`, 31 checks) | One WSL2 Ubuntu machine, loopback only | Pass | Release and AddressSanitizer builds. Also covers progress output, `--name` and menu validation. |
 | M1 | | | | | |

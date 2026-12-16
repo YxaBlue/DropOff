@@ -22,30 +22,29 @@ Scope notes:
 ### TODO
 
 - [x] Connect the menu options to sending and receiving
-- [ ] Connect the menu option to pairing
-- [ ] Set a device nickname and handle duplicate nicknames
+- [x] Connect the menu option to pairing
+- [x] Set a device nickname and handle duplicate nicknames
 - [x] Define transfer message types, framing, TCP port, and `SUCCESS` / `ERROR` results
-- [ ] Define discovery message framing and UDP port
-- [ ] Broadcast `DISCOVER` over UDP and reply with `ANNOUNCE`
-- [ ] Display discovered devices and let the user select one to pair
-- [ ] Save paired devices to disk and load them on startup
-- [ ] List paired devices and remove a pairing
-- [ ] Rediscover a paired device when its address changes
-- [ ] Allow a manual IPv4 address and port when discovery is unavailable
+- [x] Define discovery message framing and UDP port
+- [x] Broadcast `DISCOVER` over UDP and reply with `ANNOUNCE`
+- [x] Display discovered devices and let the user select one to pair
+- [x] Save paired devices to disk and load them on startup
+- [x] List paired devices and remove a pairing
+- [x] Rediscover a paired device when its address changes
+- [x] Allow a manual IPv4 address and port when discovery is unavailable
 - [x] Select a file and check that it can be read
-- [ ] Select a recipient instead of using the temporary localhost address
+- [x] Select a recipient instead of using the temporary localhost address
 - [x] Listen for incoming TCP connections
 - [x] Exchange `OFFER`, `ACCEPT`, and `DECLINE` messages
 - [x] Send and receive file chunks, handling partial socket reads and writes
-- [ ] Show transfer progress on both devices
+- [x] Show transfer progress on both devices
 - [x] Save incoming files with safe filenames without overwriting existing files
-- [ ] Check available disk space before accepting a file
+- [x] Check available disk space before accepting a file (needs manual test M13)
 - [x] Verify SHA-256 checksums and exchange `FINISH`, `SUCCESS`, or `ERROR`
-- [ ] Support cancelling a transfer with `CANCEL`
+- [x] Support cancelling a transfer with `CANCEL`
 - [x] Handle detected connection loss and file errors, removing incomplete or unverified files
-- [ ] Add timeouts to detect stalled connections
-- [ ] Support listening and multiple transfers concurrently with pthreads
-  (optional).
+- [x] Add timeouts to detect stalled connections (needs manual tests M9, M12)
+- [x] Support listening and multiple transfers concurrently with pthreads
 - [ ] Add TLS encryption (optional)
 - [x] Test empty, small, and multi-chunk files, declined transfers, checksum mismatches,
   and incomplete transfers on localhost
@@ -90,7 +89,7 @@ If you use `firewalld` or `nftables`, open the same ports there. Many "it works 
 
 ### Network
 
-Use a network that allows device-to-device traffic. Campus Wi-Fi often has client isolation, which blocks broadcast. A **phone hotspot** or a small router works. If discovery is blocked, use the manual fallback (`connect <ip> <port>`).
+Use a network that allows device-to-device traffic. Campus Wi-Fi often has client isolation, which blocks broadcast. A **phone hotspot** or a small router works. If discovery is blocked, use the manual fallback (menu `1`, then `m`, or `connect <ip> [port]`).
 
 ---
 
@@ -103,18 +102,17 @@ Run on two machines on the same network:
 ./build/dropoff --name bob
 ```
 
-Example commands inside the program (these may change slightly, so check `help`):
+Everything is done from the menu:
 
-| Command | What it does |
+| Menu | What it does |
 |---|---|
-| `discover` | Broadcast DISCOVER and list devices that answer |
-| `peers` | List discovered and paired devices |
-| `pair <nickname>` | Save a discovered device to the address book |
-| `unpair <nickname>` | Remove a paired device |
-| `send <nickname> <file>` | Send a file to a paired or discovered device |
-| `connect <ip> <port> <file>` | Manual fallback when discovery is blocked |
-| `accept` / `decline` | Answer an incoming offer |
-| `help`, `quit` | |
+| `1` Send a file | Pick a paired device, `d` to discover nearby devices, or `m` (or `connect <ip> [port]`) to type an address. Then enter the file path. Press Ctrl+C to cancel. |
+| `2` Receive a file | Listen for senders and answer discovery. Each offer asks `y/n` (declined after 60 s). Press Ctrl+C to stop, or to cancel a running transfer. |
+| `3` Discover devices | Broadcast DISCOVER and list the devices that answer. Enter a number to pair with one. |
+| `4` Paired devices | List the address book, `d` to discover and pair, `r` to remove a pairing. |
+| `0` Exit | |
+
+`--name <nickname>` sets and saves this device's nickname. Without it, the saved name (or the hostname) is used.
 
 Files are saved to `~/DropOff/` by default. Settings and the address book live in `~/.dropoff/`.
 

@@ -1,3 +1,5 @@
+DO NOT MODIFY THIS
+
 # DropOff protocol (version 1)
 
 This file is the single source of truth for every byte DropOff sends. If the code and this file disagree, fix one of them on purpose and tell the team.
