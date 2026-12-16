@@ -1,5 +1,5 @@
 CC = gcc
-CPPFLAGS = -Iinclude
+CPPFLAGS = -Iinclude -D_DEFAULT_SOURCE
 CFLAGS = -std=c11 -Wall -Wextra -O2 -pthread
 LDLIBS = -lssl -lcrypto -pthread
 

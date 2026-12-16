@@ -12,10 +12,9 @@
 #include <unistd.h>
 
 #define DEST_PATH_LEN 4096
-#define RECEIVE_BUFFER_LEN 16384
 
 static void receive_contents(int, const char*);
-static enum MessageType verify_received_file(int, FILE*);
+static uint8_t verify_received_file(int, FILE*, bool*);
 
 void receive_file(void) {
 	// Ask the user which existing directory should receive the file
@@ -89,29 +88,26 @@ void receive_file(void) {
 // Handle the file offer and save accepted contents to the selected directory
 static void receive_contents(int connection, const char* directory) {
 	enum MessageType message;
+	uint32_t transfer_id;
 	char offered_name[MAX_FILE_NAME_LEN];
+	char size_line[32];
 
-	// Read the offer message and the filename supplied by the sender
-	if (!receive_message_type(connection, &message)) {
-		send_message_type(connection, ERROR);
+	// Read the message type that should begin a file offer
+	if (!receive_message_type(connection, &message))
 		return;
-	}
 
 	// Reject a message that does not begin a file offer
 	if (message != OFFER) {
 		fprintf(stderr, "Expected an OFFER message.\n");
-		send_message_type(connection, ERROR);
+		send_error(connection, REASON_BAD_REQUEST);
 		return;
 	}
 
-	// Read the filename payload after the offer type
-	if (!receive_line(connection, offered_name, MAX_FILE_NAME_LEN))
-		return;
-
-	// Read and validate the declared byte count before accepting the file
-	char size_line[32];
-	if (!receive_line(connection, size_line, sizeof(size_line))) {
-		send_message_type(connection, ERROR);
+	// Read the transfer ID, the filename line, and the size line of the offer
+	if (!receive_u32(connection, &transfer_id) ||
+	    !receive_line(connection, offered_name, sizeof(offered_name)) ||
+	    !receive_line(connection, size_line, sizeof(size_line))) {
+		send_error(connection, REASON_BAD_REQUEST);
 		return;
 	}
 
@@ -123,7 +119,7 @@ static void receive_contents(int connection, const char* directory) {
 	if (size_line[0] == '\0' || strspn(size_line, "0123456789") != strlen(size_line) ||
 	    errno != 0 || *end != '\0') {
 		fprintf(stderr, "The sender offered an invalid file size.\n");
-		send_message_type(connection, ERROR);
+		send_error(connection, REASON_BAD_REQUEST);
 		return;
 	}
 
@@ -133,7 +129,7 @@ static void receive_contents(int connection, const char* directory) {
 	if (filename[0] == '\0' || strcmp(filename, ".") == 0 ||
 	    strcmp(filename, "..") == 0) {
 		fprintf(stderr, "The sender offered an invalid filename.\n");
-		send_message_type(connection, ERROR);
+		send_error(connection, REASON_BAD_REQUEST);
 		return;
 	}
 
@@ -142,12 +138,13 @@ static void receive_contents(int connection, const char* directory) {
 	int length = snprintf(path, DEST_PATH_LEN, "%s/%s", directory, filename);
 	if (length < 0 || length >= DEST_PATH_LEN) {
 		fprintf(stderr, "The destination path is too long.\n");
-		send_message_type(connection, ERROR);
+		send_error(connection, REASON_INTERNAL);
 		return;
 	}
 
 	// Ask the receiver whether to accept or decline this file
-	printf("Incoming file: %s\nSave to: %s\n", filename, path);
+	printf("[%08" PRIx32 "] Incoming file: %s (%" PRIuMAX " bytes)\nSave to: %s\n",
+	       transfer_id, filename, file_size, path);
 	char decision[MAX_MSG_LEN];
 	while (true) {
 		// Decline the offer if the user input ends or cannot be read
@@ -174,7 +171,7 @@ static void receive_contents(int connection, const char* directory) {
 	FILE* file = fopen(path, "w+bx");
 	if (file == NULL) {
 		perror("Unable to create destination file");
-		send_message_type(connection, ERROR);
+		send_error(connection, REASON_INTERNAL);
 		return;
 	}
 
@@ -191,101 +188,122 @@ static void receive_contents(int connection, const char* directory) {
 		return;
 	}
 
-	// Receive exactly the offered byte count before reading FINISH
-	enum MessageType result = ERROR;
-	unsigned char buffer[RECEIVE_BUFFER_LEN];
+	// Receive CHUNK messages until the offered byte count has arrived
+	uint8_t reason = 0;				// Local failure to report, 0 when there is none
+	bool peer_stopped = false;		// The connection failed, so nothing more can be sent
+	unsigned char buffer[CHUNK_MAX_LEN];
 	uintmax_t remaining = file_size;
 	while (remaining > 0) {
-		// Limit the read to the file bytes that are still expected
-		size_t wanted = remaining < sizeof(buffer) ? (size_t)remaining : sizeof(buffer);
-		ssize_t count = recv(connection, buffer, wanted, 0);
-
-		// Retry the read if a signal interrupts it
-		if (count < 0 && errno == EINTR) continue;
-
-		// Stop the transfer if receiving fails
-		if (count < 0) {
-			perror("Unable to receive file");
+		// Read the type of the next message, which must be a CHUNK
+		if (!receive_message_type(connection, &message)) {
+			peer_stopped = true;
+			break;
+		}
+		if (message != CHUNK) {
+			fprintf(stderr, "Expected a CHUNK message.\n");
+			reason = REASON_BAD_REQUEST;
 			break;
 		}
 
-		// Reject a stream that ends before the declared file size
-		if (count == 0) {
-			fprintf(stderr, "Connection ended before the complete file arrived.\n");
+		// Read the chunk length and reject lengths that could overflow the buffer or the file
+		uint32_t chunk_length;
+		if (!receive_u32(connection, &chunk_length)) {
+			peer_stopped = true;
+			break;
+		}
+		if (chunk_length == 0 || chunk_length > CHUNK_MAX_LEN || chunk_length > remaining) {
+			fprintf(stderr, "The sender sent an invalid chunk length.\n");
+			reason = REASON_BAD_REQUEST;
+			break;
+		}
+
+		// Read the whole chunk even if it arrives in several TCP segments
+		if (!receive_bytes(connection, buffer, chunk_length)) {
+			peer_stopped = true;
 			break;
 		}
 
 		// Write the received chunk to the destination file
-		if (fwrite(buffer, 1, (size_t)count, file) != (size_t)count) {
+		if (fwrite(buffer, 1, chunk_length, file) != chunk_length) {
+			reason = errno == ENOSPC ? REASON_DISK_FULL : REASON_INTERNAL;
 			perror("Unable to save received file");
 			break;
 		}
 
 		// Subtract the bytes successfully saved from the remaining total
-		remaining -= (size_t)count;
+		remaining -= chunk_length;
 	}
 
 	// Verify the checksum only after all file bytes have been saved
-	if (remaining == 0) {
-		result = verify_received_file(connection, file);
+	if (remaining == 0 && reason == 0 && !peer_stopped) {
+		reason = verify_received_file(connection, file, &peer_stopped);
 	}
 
 	// Close the file and treat any buffered write failure as an error
 	if (fclose(file) != 0) {
+		int error = errno;
 		perror("Unable to close destination file");
-		result = ERROR;
+		if (reason == 0)
+			reason = error == ENOSPC ? REASON_DISK_FULL : REASON_INTERNAL;
 	}
 
 	// Keep the completed file or remove an incomplete transfer
-	if (result == SUCCESS) {
-		printf("SHA-256 verified. File saved to %s\n", path);
+	bool success = remaining == 0 && reason == 0 && !peer_stopped;
+	if (success) {
+		printf("[%08" PRIx32 "] SHA-256 verified. File saved to %s\n", transfer_id, path);
 	} else if (remove(path) != 0) {
 		perror("Unable to remove incomplete file");
 	}
 
-	// Send the final success or error flag to the sender
-	send_message_type(connection, result);
+	// Send the final result while the connection is still usable
+	if (success)
+		send_message_type(connection, SUCCESS);
+	else if (!peer_stopped)
+		send_error(connection, reason);
 }
 
-// Verify the saved file against the checksum supplied in FINISH
-static enum MessageType verify_received_file(int connection, FILE* file) {
+// Verify the saved file against the checksum supplied in FINISH, returning 0 or an ERROR reason
+static uint8_t verify_received_file(int connection, FILE* file, bool* peer_stopped) {
 	enum MessageType message;
 
 	// Read the message type that follows the file contents
 	if (!receive_message_type(connection, &message)) {
-		return ERROR;
+		*peer_stopped = true;
+		return REASON_INTERNAL;
 	}
 
 	// Reject a message that does not mark the end of the transfer
 	if (message != FINISH) {
 		fprintf(stderr, "Expected a FINISH message after the file.\n");
-		return ERROR;
+		return REASON_BAD_REQUEST;
 	}
 
 	// Read the complete reference checksum from the sender
 	unsigned char expected[SHA256_LEN];
 	if (!receive_bytes(connection, expected, sizeof(expected))) {
-		return ERROR;
+		*peer_stopped = true;
+		return REASON_INTERNAL;
 	}
 
 	// Flush saved bytes before reading the file back for verification
 	if (fflush(file) != 0) {
+		int error = errno;
 		perror("Unable to flush received file");
-		return ERROR;
+		return error == ENOSPC ? REASON_DISK_FULL : REASON_INTERNAL;
 	}
 
 	// Calculate the checksum of the saved file
 	unsigned char actual[SHA256_LEN];
 	if (!file_sha256(file, actual)) {
-		return ERROR;
+		return REASON_INTERNAL;
 	}
 
 	// Reject a checksum mismatch before reporting success
 	if (memcmp(expected, actual, SHA256_LEN) != 0) {
 		fprintf(stderr, "SHA-256 checksum mismatch.\n");
-		return ERROR;
+		return REASON_HASH_MISMATCH;
 	}
 
 	// Confirm that the saved file matches the reference checksum
-	return SUCCESS;
+	return 0;
 }

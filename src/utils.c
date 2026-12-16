@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <openssl/evp.h>
 #include <sys/socket.h>
+#include <arpa/inet.h>
 
 // Read a nonempty path, discarding oversized input
 int read_path(const char* prompt, char* path, size_t capacity) {
@@ -192,7 +193,7 @@ int receive_message_type(int connection, enum MessageType* type) {
 	}
 
 	// Reject unknown message types before passing them to the caller
-	if (value < OFFER || value > CANCEL) {
+	if (value < OFFER || value > CHUNK) {
 		fprintf(stderr, "Received an invalid message type.\n");
 		return 0;
 	}
@@ -248,4 +249,66 @@ int receive_line(int connection, char* line, size_t capacity) {
 	// Reject a message that does not fit in the supplied buffer
 	fprintf(stderr, "Message is too long.\n");
 	return 0;
+}
+
+// Send a 32-bit unsigned integer in network byte order
+int send_u32(int connection, uint32_t value) {
+	uint32_t wire = htonl(value);
+	return send_bytes(connection, &wire, sizeof(wire));
+}
+
+// Receive a 32-bit unsigned integer and convert it to host byte order
+int receive_u32(int connection, uint32_t* value) {
+	uint32_t wire;
+	if (!receive_bytes(connection, &wire, sizeof(wire)))
+		return 0;
+
+	*value = ntohl(wire);
+	return 1;
+}
+
+// Send ERROR followed by its reason byte
+int send_error(int connection, enum ErrorReason reason) {
+	uint8_t value = (uint8_t)reason;
+	return send_message_type(connection, ERROR) && send_bytes(connection, &value, sizeof(value));
+}
+
+// Read the reason byte that follows ERROR
+int receive_reason(int connection, uint8_t* reason) {
+	return receive_bytes(connection, reason, sizeof(*reason));
+}
+
+// Describe an ERROR reason for the user
+const char* error_reason_text(uint8_t reason) {
+	switch (reason) {
+		case REASON_HASH_MISMATCH:
+			return "the saved file did not match the SHA-256 checksum";
+		case REASON_DISK_FULL:
+			return "the receiver does not have enough free disk space";
+		case REASON_BAD_REQUEST:
+			return "the receiver rejected a malformed message";
+		case REASON_INTERNAL:
+			return "the receiver could not create, write, or read the file";
+		default:
+			return "unknown reason";
+	}
+}
+
+// Fill a buffer with random bytes from the kernel
+int random_bytes(void* buffer, size_t length) {
+	FILE* source = fopen("/dev/urandom", "rb");
+	if (source == NULL) {
+		perror("Unable to open /dev/urandom");
+		return 0;
+	}
+
+	// Read every requested byte before closing the random source
+	size_t count = fread(buffer, 1, length, source);
+	fclose(source);
+	if (count != length) {
+		fprintf(stderr, "Unable to read random bytes.\n");
+		return 0;
+	}
+
+	return 1;
 }
