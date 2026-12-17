@@ -17,6 +17,9 @@ int main(int argc, char **argv)
 {
     const char *name = NULL;
 
+    /* Print each line as it is written even when stdout is a pipe (tests, "| tee log.txt") */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
