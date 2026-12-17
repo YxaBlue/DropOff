@@ -16,7 +16,7 @@ Rules for every message:
 - Every message starts with a **1-byte message type** (table below).
 - Multi-byte integers are unsigned and in **network byte order** (big-endian), packed field by field. Structs are never sent directly.
 - Text fields are ASCII. Lines end with a single `\n` (0x0A) and never contain `\0`.
-- One TCP connection carries exactly one transfer.
+- One TCP connection carries exactly one transfer. Sending a folder or pattern sends each file as its own transfer, one after another.
 
 ### Message types
 
@@ -64,7 +64,7 @@ The sender sends it from an ephemeral UDP port, with `SO_BROADCAST`, to:
 
 ### ANNOUNCE (24 + n bytes)
 
-Sent by a device that is in receive mode, as a unicast reply to the source address and port of the `DISCOVER`.
+Sent by every running DropOff device, whatever menu it is on (it receives in the background), as a unicast reply to the source address and port of the `DISCOVER`.
 
 | Offset | Size | Field |
 |---|---|---|
@@ -81,6 +81,7 @@ The receiver's IPv4 address is **not** in the payload. The sender uses the sourc
 
 - Collect ANNOUNCE replies for **2 seconds**.
 - Ignore datagrams that are the wrong length, the wrong type, have a different `discovery_id`, `tcp_port` 0, or an invalid nickname.
+- Ignore replies with its own `device_id` (the device also answers its own DISCOVER).
 - Keep one entry per `device_id` (a device can answer several broadcasts).
 - Two different devices may share a nickname. Lists always show the first 8 hex digits of the device ID and mark nicknames that appear more than once. Users choose devices by list number, never by nickname.
 
@@ -127,7 +128,7 @@ Example for `notes.txt` of 1200 bytes with transfer ID `0x1A2B3C4D`:
 01 1A 2B 3C 4D 6E 6F 74 65 73 2E 74 78 74 0A 31 32 30 30 0A
 ```
 
-The receiver keeps only the part after the last `/` and rejects `.`, `..` and empty names. It never overwrites an existing file. The `transfer_id` appears in both devices' logs and is repeated in `CANCEL`.
+The receiver keeps only the part after the last `/` and rejects `.`, `..` and empty names. It never overwrites an existing file: if the name is taken it saves as `name (1).ext`, `name (2).ext` and so on, up to `(999)`. A name starting with `.` (such as `.bashrc`) has no extension, so it becomes `.bashrc (1)`. The `transfer_id` appears in both devices' logs and is repeated in `CANCEL`.
 
 ### ACCEPT, DECLINE, SUCCESS (1 byte each)
 
@@ -166,7 +167,7 @@ After FINISH the sender half-closes its side (`shutdown(SHUT_WR)`).
 | 1 | `HASH_MISMATCH` | SHA-256 of the saved file differs from FINISH |
 | 2 | `DISK_FULL` | Not enough free space (checked before the prompt), or a write fails with `ENOSPC` |
 | 3 | `BAD_REQUEST` | Malformed OFFER, unexpected message type, invalid chunk length |
-| 4 | `INTERNAL` | Receiver-side failure (cannot create the file, file already exists, I/O error) |
+| 4 | `INTERNAL` | Receiver-side failure (cannot create the file, all names up to `(999)` taken, I/O error) |
 
 The receiver can send ERROR instead of ACCEPT, in the middle of the transfer (for example a write fails), or instead of SUCCESS.
 
@@ -182,7 +183,7 @@ Either side can cancel (Ctrl+C in DropOff):
 - The **sender** sends CANCEL while waiting for the decision or between chunks.
 - The **receiver** sends CANCEL while the user is being prompted or between chunks. The sender checks for incoming bytes before each chunk.
 
-After sending CANCEL, a device half-closes the connection and discards incoming data for up to 2 seconds before closing, so the CANCEL is not lost to a TCP reset. The receiver deletes the partial file.
+After sending CANCEL, a device half-closes the connection and discards incoming data for up to 2 seconds before closing, so the CANCEL is not lost to a TCP reset. The receiver does the same after sending ERROR, because the sender may still be sending chunks. The receiver deletes the partial file.
 
 ## 4. Timeouts
 
@@ -218,3 +219,5 @@ device_id=0f1e2d3c4b5a69788796a5b4c3d2e1f0
 - Transfer: `tcp.port == 45455`
 
 In a transfer capture, the first payload byte of the sender's first segment is `01` (OFFER); the receiver's first byte is `02`, `03` or `05`. Each `0a` (CHUNK) is followed by a 4-byte length.
+
+`tools/wireshark/dropoff.lua` decodes both ports (`tshark -X lua_script:tools/wireshark/dropoff.lua`, display filters `dropoff` and `dropoff_discovery`). Capture without a snapshot length limit (`-s`): packets cut short are skipped, so their messages are missing from the output.

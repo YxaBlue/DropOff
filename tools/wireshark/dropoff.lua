@@ -5,10 +5,17 @@
 local TRANSFER_PORT = 45455
 local DISCOVERY_PORT = 45454
 local MAX_OFFER_LEN = 1 + 4 + 256 + 31   -- type, transfer_id, name line, size line
+local CHUNK_MAX_LEN = 16384
 
 local OFFER, ACCEPT, DECLINE, SUCCESS, ERROR = 1, 2, 3, 4, 5
 local DISCOVER, ANNOUNCE, FINISH, CANCEL, CHUNK = 6, 7, 8, 9, 10
 local PAIR = 11
+
+-- Messages each side may send
+local from_sender = { [OFFER] = true, [CHUNK] = true, [FINISH] = true, [CANCEL] = true }
+local from_receiver = {
+    [ACCEPT] = true, [DECLINE] = true, [SUCCESS] = true, [ERROR] = true, [CANCEL] = true,
+}
 
 local type_names = {
     [OFFER] = "OFFER", [ACCEPT] = "ACCEPT", [DECLINE] = "DECLINE", [SUCCESS] = "SUCCESS",
@@ -45,10 +52,12 @@ local function find_newline(tvb, from, limit)
 end
 
 -- Length of the message at offset; nil when more bytes are needed, -1 if it is not DropOff
-local function message_length(tvb, offset)
+local function message_length(tvb, offset, allowed)
     local available = tvb:len() - offset
     local kind = tvb(offset, 1):uint()
-    if kind == ACCEPT or kind == DECLINE or kind == SUCCESS then
+    if not allowed[kind] then
+        return -1
+    elseif kind == ACCEPT or kind == DECLINE or kind == SUCCESS then
         return 1
     elseif kind == ERROR then
         return 2
@@ -67,7 +76,11 @@ local function message_length(tvb, offset)
         if available < 5 then
             return nil
         end
-        return 5 + tvb(offset + 1, 4):uint()
+        local chunk_length = tvb(offset + 1, 4):uint()
+        if chunk_length == 0 or chunk_length > CHUNK_MAX_LEN then
+            return -1
+        end
+        return 5 + chunk_length
     elseif kind == OFFER then
         local limit = offset + MAX_OFFER_LEN
         local name_end = find_newline(tvb, offset + 5, limit)
@@ -124,9 +137,14 @@ function transfer.dissector(tvb, pinfo, tree)
     local summary = {}
     local subtree = nil
     local need_more = false
+    local allowed = pinfo.dst_port == TRANSFER_PORT and from_sender or from_receiver
+
+    if tvb:len() < tvb:reported_len() then
+        return 0                                -- cut short by the capture (snaplen)
+    end
 
     while offset < tvb:len() do
-        local length = message_length(tvb, offset)
+        local length = message_length(tvb, offset, allowed)
         if length == -1 then
             break                               -- capture started mid-stream
         end
@@ -146,7 +164,13 @@ function transfer.dissector(tvb, pinfo, tree)
         return need_more and tvb:len() or 0     -- 0 lets Wireshark show it as plain data
     end
     pinfo.cols.protocol = "DropOff"
-    pinfo.cols.info = table.concat(summary, ", ")
+    local text = table.concat(summary, ", ")
+    if pinfo.private.dropoff_info then
+        pinfo.cols.info:append(", " .. text)    -- more messages in this frame (TCP fences the column)
+    else
+        pinfo.cols.info = text
+    end
+    pinfo.private.dropoff_info = "1"
     return tvb:len()
 end
 
