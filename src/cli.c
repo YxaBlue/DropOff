@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define INPUT_LEN 128
 
@@ -25,9 +26,9 @@ static int pick_from_list(const struct Peer *peers, int count, const char *promp
 static int choose_target(struct Peer *target, bool *paired);
 static void action_send(void);
 static void action_receive(const struct Peer *self);
-static void action_discover(void);
-static void action_pairing(void);
-static void pair_peer(const struct Peer *peer);
+static void action_discover(const struct Peer* self);
+static void action_pairing(const struct Peer* self);
+static void pair_peer(const struct Peer* self, const struct Peer* peer);
 
 int cli_run(const struct Peer *self)
 {
@@ -50,10 +51,10 @@ int cli_run(const struct Peer *self)
                 action_receive(self);
                 break;
             case 3:
-                action_discover();
+                action_discover(self);
                 break;
             case 4:
-                action_pairing();
+                action_pairing(self);
                 break;
         }
         printf("\n");
@@ -291,14 +292,39 @@ static void action_receive(const struct Peer *self)
     receiver_wait(self);
 }
 
-/* Save a discovered device to the address book */
-static void pair_peer(const struct Peer *peer)
+// Notify the receiver before saving a discovered device
+static void pair_peer(const struct Peer* self, const struct Peer* peer)
 {
+    net_set_timeout(TIMEOUT_IO_MS);
+    int fd = net_connect(&peer->address, peer->port, TIMEOUT_CONNECT_MS);
+    if (fd < 0) {
+        fprintf(stderr, "Unable to connect to %s for pairing: %s.\n", peer->nickname,
+                net_error_text(fd));
+        return;
+    }
+
+    // Wait until the receiver has displayed the pairing notification
+    int result = proto_send_pair(fd, self->nickname);
+    enum MessageType response;
+    if (result == 0)
+        result = proto_recv_type(fd, &response);
+    close(fd);
+    if (result != 0) {
+        fprintf(stderr, "Unable to notify %s about pairing: %s.\n", peer->nickname,
+                net_error_text(result));
+        return;
+    }
+    if (response != SUCCESS) {
+        fprintf(stderr, "%s did not acknowledge the pairing notification.\n", peer->nickname);
+        return;
+    }
+
+    // Remember the receiver after it acknowledges the notification
     if (peers_add(peer) == 0)
         printf("Paired with %s.\n", peer->nickname);
 }
 
-static void action_discover(void)
+static void action_discover(const struct Peer* self)
 {
     struct Peer found[MAX_PEERS];
     printf("Searching for devices for about 2 seconds...\n");
@@ -319,10 +345,10 @@ static void action_discover(void)
     struct Peer chosen;
     if (pick_from_list(found, count, "Enter a number to pair with a device, or press Enter to go back: ",
                        &chosen))
-        pair_peer(&chosen);
+        pair_peer(self, &chosen);
 }
 
-static void action_pairing(void)
+static void action_pairing(const struct Peer* self)
 {
     while (true) {
         struct Peer book[MAX_PEERS];
@@ -343,7 +369,7 @@ static void action_pairing(void)
             return;
 
         if (strcmp(line, "d") == 0) {
-            action_discover();
+            action_discover(self);
         } else if (strcmp(line, "r") == 0) {
             struct Peer chosen;
             if (count == 0) {

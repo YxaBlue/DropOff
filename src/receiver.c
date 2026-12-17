@@ -249,7 +249,7 @@ static void *handle_connection(void *argument)
     return NULL;
 }
 
-/* Handle one connection: read the offer, check space, ask the user, save the file */
+// Handle a pairing notification or an incoming file
 static void receive_transfer(int fd, const struct in_addr *sender)
 {
     unsigned cancel_base = util_cancel_count();
@@ -259,8 +259,28 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     int result = proto_recv_type(fd, &message);
     if (result != 0)
         return;
+
+    // Show the host that wants to pair with this device
+    if (message == PAIR) {
+        char nickname[MAX_NICKNAME_LEN + 1];
+        result = proto_recv_pair(fd, nickname, sizeof(nickname));
+        if (result != 0) {
+            if (result == NET_BAD_DATA)
+                error_to_sender(fd, REASON_BAD_REQUEST);
+            return;
+        }
+
+        char address[INET_ADDRSTRLEN];
+        if (inet_ntop(AF_INET, sender, address, sizeof(address)) == NULL)
+            strcpy(address, "unknown address");
+        printf("\nPairing request from %s (%s).\n", nickname, address);
+        fflush(stdout);
+        proto_send_type(fd, SUCCESS);
+        return;
+    }
+
     if (message != OFFER) {
-        fprintf(stderr, "Expected an OFFER message.\n");
+        fprintf(stderr, "Expected an OFFER or PAIR message.\n");
         error_to_sender(fd, REASON_BAD_REQUEST);
         return;
     }

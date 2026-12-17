@@ -22,7 +22,7 @@ int proto_recv_type(int fd, enum MessageType *type)
         return result;
 
     /* Reject unknown types before the caller sees them */
-    if (value < OFFER || value > CHUNK)
+    if (value < OFFER || value > PAIR)
         return NET_BAD_DATA;
 
     *type = (enum MessageType)value;
@@ -62,6 +62,29 @@ int proto_send_cancel(int fd, uint32_t transfer_id)
 {
     int result = proto_send_type(fd, CANCEL);
     return result != 0 ? result : proto_send_u32(fd, transfer_id);
+}
+
+// Send a pairing notification with this device's nickname
+int proto_send_pair(int fd, const char* nickname)
+{
+    if (!util_nickname_is_valid(nickname))
+        return NET_BAD_DATA;
+
+    unsigned char buffer[1 + MAX_NICKNAME_LEN + 1];
+    size_t length = strlen(nickname);
+    buffer[0] = (unsigned char)PAIR;
+    memcpy(buffer + 1, nickname, length);
+    buffer[length + 1] = '\n';
+    return net_send_all(fd, buffer, length + 2);
+}
+
+// Read and validate the nickname in a pairing notification
+int proto_recv_pair(int fd, char* nickname, size_t capacity)
+{
+    int result = net_recv_line(fd, nickname, capacity);
+    if (result != 0)
+        return result;
+    return util_nickname_is_valid(nickname) ? 0 : NET_BAD_DATA;
 }
 
 int proto_send_offer(int fd, uint32_t transfer_id, const char *filename, uint64_t size)

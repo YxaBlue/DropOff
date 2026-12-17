@@ -41,7 +41,8 @@ enum MessageType {
     ANNOUNCE = 7,       /* Answer to DISCOVER with device and connection details */
     FINISH = 8,         /* End of file data, followed by the SHA-256 checksum */
     CANCEL = 9,         /* Cancel the transfer, followed by the transfer ID */
-    CHUNK = 10          /* One piece of the file, preceded by its length */
+    CHUNK = 10,         /* One piece of the file, preceded by its length */
+    PAIR = 11          // Notify the receiver of pairing, followed by a nickname line
 };
 
 /* Reason byte that follows every ERROR message */
@@ -68,6 +69,8 @@ int proto_recv_u32(int fd, uint32_t *value);
 int proto_send_error(int fd, enum ErrorReason reason);
 int proto_recv_reason(int fd, uint8_t *reason);
 int proto_send_cancel(int fd, uint32_t transfer_id);
+int proto_send_pair(int fd, const char* nickname);
+int proto_recv_pair(int fd, char* nickname, size_t capacity);
 int proto_send_offer(int fd, uint32_t transfer_id, const char *filename, uint64_t size);
 int proto_recv_offer(int fd, uint32_t *transfer_id, char *filename, size_t capacity,
                      uint64_t *size);

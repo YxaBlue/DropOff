@@ -8,11 +8,13 @@ local MAX_OFFER_LEN = 1 + 4 + 256 + 31   -- type, transfer_id, name line, size l
 
 local OFFER, ACCEPT, DECLINE, SUCCESS, ERROR = 1, 2, 3, 4, 5
 local DISCOVER, ANNOUNCE, FINISH, CANCEL, CHUNK = 6, 7, 8, 9, 10
+local PAIR = 11
 
 local type_names = {
     [OFFER] = "OFFER", [ACCEPT] = "ACCEPT", [DECLINE] = "DECLINE", [SUCCESS] = "SUCCESS",
     [ERROR] = "ERROR", [DISCOVER] = "DISCOVER", [ANNOUNCE] = "ANNOUNCE", [FINISH] = "FINISH",
     [CANCEL] = "CANCEL", [CHUNK] = "CHUNK",
+    [PAIR] = "PAIR",
 }
 local reason_names = {
     [1] = "HASH_MISMATCH", [2] = "DISK_FULL", [3] = "BAD_REQUEST", [4] = "INTERNAL",
@@ -25,6 +27,7 @@ t.message = ProtoField.none("dropoff.message", "Message")
 t.type = ProtoField.uint8("dropoff.type", "Type", base.DEC, type_names)
 t.transfer_id = ProtoField.uint32("dropoff.transfer_id", "Transfer ID", base.HEX)
 t.filename = ProtoField.string("dropoff.filename", "Filename")
+t.nickname = ProtoField.string("dropoff.nickname", "Pairing host")
 t.size = ProtoField.string("dropoff.size", "File size (bytes)")
 t.chunk_length = ProtoField.uint32("dropoff.chunk_length", "Chunk length")
 t.data = ProtoField.bytes("dropoff.data", "Data")
@@ -53,6 +56,13 @@ local function message_length(tvb, offset)
         return 5
     elseif kind == FINISH then
         return 33
+    elseif kind == PAIR then
+        local limit = offset + 34  -- type, up to 32 nickname bytes, newline
+        local nickname_end = find_newline(tvb, offset + 1, limit)
+        if nickname_end then
+            return nickname_end - offset + 1
+        end
+        return available >= 34 and -1 or nil
     elseif kind == CHUNK then
         if available < 5 then
             return nil
@@ -86,6 +96,10 @@ local function add_message(tvb, offset, length, tree)
         item:add(t.filename, filename)
         item:add(t.size, size)
         return string.format("OFFER %s (%s bytes)", filename:string(), size:string())
+    elseif kind == PAIR then
+        local nickname = tvb(offset + 1, length - 2)
+        item:add(t.nickname, nickname)
+        return "PAIR " .. nickname:string()
     elseif kind == CHUNK then
         local chunk_length = tvb(offset + 1, 4):uint()
         item:add(t.chunk_length, tvb(offset + 1, 4))
