@@ -58,7 +58,26 @@ About 3,500 lines of C in twelve modules, one header and one source file each:
 
 Because every device listens from startup, a device can receive while its user is sending, and two senders can send to one receiver at the same time.
 
-**[TODO]** Add an architecture diagram (modules and threads) if the report needs one.
+Every device runs both halves at once. The diagram shows A sending to B:
+
+```mermaid
+flowchart LR
+    subgraph A["Device A (sending)"]
+        menu["Main thread: menu (cli.c)"] --> sender["sender.c"]
+        menu --> search["discovery.c: search"]
+        sender --> wireA["proto.c and net.c"]
+    end
+    subgraph B["Device B (receiving)"]
+        acceptT["Accept thread: TCP 45455"] --> connT["Connection thread (receiver.c)"]
+        keys["Keyboard thread (input.c)"] -- "y / n answer" --> connT
+        responder["Responder thread: UDP 45454"]
+        connT --> disk["~/DropOff/ and SHA-256 (hash.c)"]
+    end
+    search -- "DISCOVER (broadcast)" --> responder
+    responder -- "ANNOUNCE (unicast)" --> search
+    wireA -- "OFFER, CHUNK, FINISH" --> connT
+    connT -- "ACCEPT or DECLINE, SUCCESS or ERROR" --> wireA
+```
 
 ## 3. Protocol
 
@@ -165,4 +184,4 @@ Run between an Arch Linux laptop and a Debian 13 machine on the same home Wi-Fi,
 
 ## 9. Conclusion
 
-**[TODO]** Two or three sentences: what was built, that it was verified across machines and distributions, and the main thing learned.
+*(Draft, edit to taste.)* DropOff finds devices on a local network with UDP broadcast and moves files between them over TCP, using a protocol we designed and documented byte by byte. Every file is verified with SHA-256, and the app was tested on localhost, across two Linux distributions on a real Wi-Fi network, and with a deliberately misbehaving sender. The main lesson was that TCP gives a byte stream rather than messages, so every part of the program (the receiver, the error handling, even the Wireshark dissector) has to work out message boundaries itself.
