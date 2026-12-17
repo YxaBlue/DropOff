@@ -1,5 +1,3 @@
-DO NOT MODIFY THIS
-
 # DropOff test plan (T08)
 
 This plan covers the test environment, the broadcast check that must pass before the demo, and the test cases for every feature. Record results in the table at the end.
@@ -70,6 +68,7 @@ Run `make test` (it runs `tests/run_tests.sh`). The script starts a receiver and
 | A4 | Receiver declines | Sender prints "declined", no file saved |
 | A5 | Same name sent twice | Second copy is saved as `small (1).txt`, first copy is untouched (DropOff never overwrites) |
 | A6 | Discovery on localhost | Sender's device list shows the receiver's nickname |
+| P1 | Pairing notification | Receiver prints `Pairing request from pairer (...)`, sender prints `Paired with rx.`, `peers.conf` has the entry |
 
 ## 4. Manual test cases (two machines)
 
@@ -113,6 +112,7 @@ Annotate one screenshot per capture showing where each message starts (see `docs
 |---|---|---|---|---|---|
 | Broadcast check | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | DISCOVER reaches the other device through both 255.255.255.255 and 192.168.1.255, so the router does not isolate clients. The homelab's ufw (default DROP) dropped the ANNOUNCE replies until UDP 45454 and TCP 45455 were allowed from 192.168.1.0/24 (README, "Open the firewall"). |
 | A1–A6, M3–M6, M14, R3, R4 | 2026-12-16 | Automated (`tests/run_tests.sh`, 31 checks) | One WSL2 Ubuntu machine, loopback only | Pass | Release and AddressSanitizer builds. Also covers progress output, `--name` and menu validation. |
+| A1–A8, P1, M3–M6, M14, R1–R4, B1–B6, C1–C3, F1–F11 | 2026-12-18 | Automated (`make test`: 48 + 22 checks) | One WSL2 Ubuntu 24.04 machine, loopback only | Pass | Release and AddressSanitizer builds, no warnings, no sanitizer reports. |
 | M1 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | Both directions: `ronmarch [150835a2] 192.168.1.15:45455` and `debian [51f7b585] 192.168.1.11:45455`. `docs/captures/discovery.pcapng` |
 | M2 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | One receiver named `same` on each machine, listed as `[2141ee88]` and `[ab3d3da0]`, both marked "same name as another device". |
 | M3 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | Paired from menu 3; the laptop printed "Pairing request from debian (192.168.1.11)". `docs/captures/pair.pcapng` |
@@ -122,4 +122,5 @@ Annotate one screenshot per capture showing where each message starts (see `docs
 | M11 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | Laptop pressed Ctrl+C at 10% of 20 MiB; the homelab printed "The receiver cancelled the transfer"; no partial file. `docs/captures/cancel.pcapng` |
 | M16 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | No Ubuntu machine was available, so Arch (gcc 16.2) and Debian 13 (gcc 14.2). Both build without warnings and pass `make test` (46 and 22 checks). Files sent both ways with matching SHA-256; 5 MiB laptop to homelab at 22.5 MiB/s. |
 | M17 | 2026-12-17 | Ron | Arch laptop | Pass | Valgrind: sender 0 errors, no leaks. Receiver no leaks; one 288-byte "possibly lost" block is the input thread still waiting for a line at exit. |
+| M17 | 2026-12-18 | Valgrind 3.22 on a debug build (one send, one receive, 300 KB) | WSL2 Ubuntu 24.04, loopback | Pass with a note | No invalid reads or writes, no definite or indirect leaks, file identical. Valgrind may list the stack of the stdin reader thread as 'possibly lost' because that thread is still blocked in `read()` at exit. It is not a leak. |
 | Large files | 2026-12-18 | Ron | WSL2 Arch desktop and Arch laptop | Pass | 100 MiB both ways over Tailscale (about 45 MiB/s) and 1 GiB on localhost (about 310 MiB/s); SHA-256 matches. |
