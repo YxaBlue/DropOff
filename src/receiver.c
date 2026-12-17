@@ -1,5 +1,6 @@
 #include "receiver.h"
 #include "discovery.h"
+#include "input.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -402,25 +403,25 @@ static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t
             break;
 
         char reply[16];
-        int result = util_read_answer("Accept this file? (y/n): ", reply, sizeof(reply),
+        int result = input_read_answer("Accept this file? (y/n): ", reply, sizeof(reply),
                                     (int)remaining, cancel_base);
-        if (result == UTIL_INTERRUPTED) {
+        if (result == INPUT_INTERRUPTED) {
             answer = ANSWER_CANCELLED;
             break;
         }
-        if (result == UTIL_TIMEOUT) {
+        if (result == INPUT_TIMEOUT) {
             answer = ANSWER_TIMEOUT;
             break;
         }
-        if (result == UTIL_EOF) {
+        if (result == INPUT_EOF) {
             answer = ANSWER_DECLINE;
             break;
         }
-        if (result == UTIL_OK && (strcmp(reply, "y") == 0 || strcmp(reply, "Y") == 0)) {
+        if (result == INPUT_OK && (strcmp(reply, "y") == 0 || strcmp(reply, "Y") == 0)) {
             answer = ANSWER_ACCEPT;
             break;
         }
-        if (result == UTIL_OK && (strcmp(reply, "n") == 0 || strcmp(reply, "N") == 0)) {
+        if (result == INPUT_OK && (strcmp(reply, "n") == 0 || strcmp(reply, "N") == 0)) {
             answer = ANSWER_DECLINE;
             break;
         }
@@ -438,7 +439,7 @@ static void cancel_to_sender(int fd, uint32_t transfer_id)
     /* Ctrl+C is already counted; the CANCEL itself must still be sent */
     net_set_cancel_base(NO_CANCEL);
     if (proto_send_cancel(fd, transfer_id) == 0)
-        net_drain_after_cancel(fd);
+        net_drain_before_close(fd);
 }
 
 /* Report a failure. The sender may still be streaming chunks, and closing a socket with
@@ -447,7 +448,7 @@ static void cancel_to_sender(int fd, uint32_t transfer_id)
 static void error_to_sender(int fd, enum ErrorReason reason)
 {
     if (proto_send_error(fd, reason) == 0)
-        net_drain_after_cancel(fd);
+        net_drain_before_close(fd);
 }
 
 /* Save CHUNK messages until size bytes arrived.

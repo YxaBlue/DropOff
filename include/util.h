@@ -12,13 +12,6 @@
 #define PATH_BUF_LEN 4096
 #define NO_CANCEL 0xFFFFFFFFu       /* cancel_base value that disables the Ctrl+C check */
 
-/* Results of util_read_line (0 is success, negative is failure) */
-#define UTIL_OK 0
-#define UTIL_EOF (-1)               /* End of input or a read error */
-#define UTIL_TOO_LONG (-2)          /* Line did not fit; the rest was discarded */
-#define UTIL_TIMEOUT (-3)
-#define UTIL_INTERRUPTED (-4)       /* Ctrl+C arrived while waiting */
-
 /* Copy a string into a fixed buffer, failing instead of truncating */
 int util_copy_text(char *destination, size_t capacity, const char *source);
 
@@ -52,17 +45,6 @@ long util_elapsed_ms(const struct timespec *start);
 
 /* Start a detached thread with SIGINT blocked so Ctrl+C always reaches the main thread */
 int util_start_thread(void *(*function)(void *), void *argument, bool detached, void *thread_out);
-
-/* Read one line typed by the user. A background thread owns stdin and gives each line to
- * one caller, so several threads can wait for input safely.
- * timeout_ms < 0 waits forever. cancel_base is compared with util_cancel_count(). */
-int util_read_line(const char *prompt, char *line, size_t capacity, int timeout_ms,
-                   unsigned cancel_base);
-
-/* Like util_read_line, for a question about an incoming file. It gets the next line before
- * any util_read_line call (the menu), and ignores text typed before it was asked. */
-int util_read_answer(const char *prompt, char *line, size_t capacity, int timeout_ms,
-                     unsigned cancel_base);
 
 /* Ctrl+C handling. Between util_cancel_begin and util_cancel_end (a transfer or receive mode;
  * calls may overlap from several threads) SIGINT only counts, so it cancels every running

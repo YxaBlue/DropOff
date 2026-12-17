@@ -1,5 +1,6 @@
 #include "cli.h"
 #include "discovery.h"
+#include "input.h"
 #include "peers.h"
 #include "receiver.h"
 #include "sender.h"
@@ -77,10 +78,10 @@ static void print_menu(void)
 static int read_input(const char *prompt, char *line, size_t capacity)
 {
     while (true) {
-        int result = util_read_line(prompt, line, capacity, -1, NO_CANCEL);
-        if (result == UTIL_OK)
+        int result = input_read_line(prompt, line, capacity, -1, NO_CANCEL);
+        if (result == INPUT_OK)
             return 0;
-        if (result != UTIL_TOO_LONG)
+        if (result != INPUT_TOO_LONG)
             return -1;
         printf("Input is too long.\n");
     }

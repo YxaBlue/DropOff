@@ -194,7 +194,7 @@ int net_connect(const struct in_addr *address, uint16_t port, int timeout_ms)
     return fd;
 }
 
-void net_drain_after_cancel(int fd)
+void net_drain_before_close(int fd)
 {
     shutdown(fd, SHUT_WR);
 
