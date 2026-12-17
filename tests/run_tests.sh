@@ -3,72 +3,7 @@
 # Starts a receiver and senders on this machine, each with its own temporary HOME.
 # Run through "make test" after "make".
 
-cd "$(dirname "$0")/.." || exit 1
-BIN="$PWD/build/dropoff"
-if [ ! -x "$BIN" ]; then
-    echo "Build first: make" >&2
-    exit 1
-fi
-
-WORK="$(mktemp -d)"
-PASSED=0
-FAILED=0
-RX_PID=""
-
-cleanup() {
-    [ -n "$RX_PID" ] && kill -KILL "$RX_PID" 2>/dev/null
-    rm -rf "$WORK"
-}
-trap cleanup EXIT
-
-pass() { echo "PASS  $1"; PASSED=$((PASSED + 1)); }
-fail() { echo "FAIL  $1"; FAILED=$((FAILED + 1)); }
-
-# check NAME COMMAND...  passes when the command succeeds
-check() {
-    local name="$1"
-    shift
-    if "$@"; then pass "$name"; else fail "$name"; fi
-}
-
-# wait_count FILE PATTERN COUNT  waits up to 10 s until PATTERN appears COUNT times in FILE
-wait_count() {
-    for _ in $(seq 1 100); do
-        [ "$(grep -c -- "$2" "$1" 2>/dev/null)" -ge "$3" ] && return 0
-        sleep 0.1
-    done
-    return 1
-}
-
-# start_receiver  starts the receive mode in the background with its own HOME
-start_receiver() {
-    RX_HOME="$WORK/rx_home"
-    RX_LOG="$WORK/rx.log"
-    RX_IN="$WORK/rx.in"
-    rm -rf "$RX_HOME" "$RX_IN" "$RX_LOG"
-    mkdir -p "$RX_HOME"
-    mkfifo "$RX_IN"
-    HOME="$RX_HOME" "$BIN" --name rx < "$RX_IN" > "$RX_LOG" 2>&1 &
-    RX_PID=$!
-    exec 7> "$RX_IN"
-    echo 2 >&7
-    wait_count "$RX_LOG" "Listening on port" 1
-}
-
-# answer N TEXT  types TEXT at the receiver once it shows its Nth prompt
-answer() {
-    wait_count "$RX_LOG" "Accept this file" "$1" && echo "$2" >&7
-}
-
-# stop_receiver  presses Ctrl+C in the receiver, then exits its menu
-stop_receiver() {
-    kill -INT "$RX_PID" 2>/dev/null
-    wait_count "$RX_LOG" "Stopped receiving" 1
-    echo 0 >&7
-    exec 7>&-
-    wait "$RX_PID" 2>/dev/null
-    RX_PID=""
-}
+source "$(dirname "$0")/harness.sh"
 
 # send FILE [NAME]  sends to 127.0.0.1 by typing the address; output goes to $WORK/tx.log
 send() {
@@ -84,10 +19,6 @@ send_answer() {
     send "$3"
     wait "$helper"
 }
-
-same_file() { cmp -s "$1" "$2"; }
-no_file() { [ ! -e "$1" ]; }
-log_has() { grep -q -- "$2" "$1"; }
 
 echo "Test files"
 printf 'hello from DropOff\n' > "$WORK/small.txt"
@@ -224,6 +155,4 @@ mkdir -p "$WORK/menu_home"
 printf '9\nabc\n0\n' | HOME="$WORK/menu_home" "$BIN" > "$WORK/menu.log" 2>&1
 check "C3 menu rejects 9 and text" test "$(grep -c 'Enter a number from 0 to 4' "$WORK/menu.log")" = 2
 
-echo
-echo "$PASSED passed, $FAILED failed"
-[ "$FAILED" -eq 0 ]
+finish
