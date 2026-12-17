@@ -198,6 +198,8 @@ Wireshark filters:
 - Discovery: `udp.port == 45454`
 - Transfer: `tcp.port == 45455`
 
+To see DropOff messages decoded (OFFER, CHUNK, ERROR reason, nicknames) instead of raw bytes, load the plugin: `wireshark -X lua_script:tools/wireshark/dropoff.lua` (or copy it to `~/.local/lib/wireshark/plugins/`). Then filter with `dropoff` or `dropoff_discovery`.
+
 Capture on the interface connected to your hotspot or router (not `lo`), and save captures to `docs/captures/`. Test scenarios to cover: small and large files, 0-byte file, decline, cancel mid-transfer, unplug network mid-transfer, disk full, corrupted file (hash mismatch), two transfers at once, and Ubuntu to another distribution.
 
 ---
