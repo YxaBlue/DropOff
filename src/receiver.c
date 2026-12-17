@@ -50,6 +50,7 @@ static int verify_file(int fd, FILE *file, uint32_t transfer_id);
 static int active_get(void);
 static void active_change(int delta);
 static void cancel_to_sender(int fd, uint32_t transfer_id);
+static void error_to_sender(int fd, enum ErrorReason reason);
 
 int receiver_run(const struct Peer *self)
 {
@@ -194,7 +195,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
         return;
     if (message != OFFER) {
         fprintf(stderr, "Expected an OFFER message.\n");
-        proto_send_error(fd, REASON_BAD_REQUEST);
+        error_to_sender(fd, REASON_BAD_REQUEST);
         return;
     }
 
@@ -205,7 +206,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     if (result != 0) {
         if (result == NET_BAD_DATA) {
             fprintf(stderr, "The sender sent an invalid offer.\n");
-            proto_send_error(fd, REASON_BAD_REQUEST);
+            error_to_sender(fd, REASON_BAD_REQUEST);
         }
         return;
     }
@@ -215,26 +216,26 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     char path[PATH_BUF_LEN];
     if (util_sanitize_filename(offered, filename, sizeof(filename)) < 0) {
         fprintf(stderr, "The sender offered an invalid filename.\n");
-        proto_send_error(fd, REASON_BAD_REQUEST);
+        error_to_sender(fd, REASON_BAD_REQUEST);
         return;
     }
     int length = snprintf(path, sizeof(path), "%s/%s", receive_dir, filename);
     if (length < 0 || (size_t)length >= sizeof(path)) {
         fprintf(stderr, "The destination path is too long.\n");
-        proto_send_error(fd, REASON_INTERNAL);
+        error_to_sender(fd, REASON_INTERNAL);
         return;
     }
 
     /* Refuse before bothering the user if the file cannot fit */
     uint64_t free_bytes;
     if (util_free_space(receive_dir, &free_bytes) < 0) {
-        proto_send_error(fd, REASON_INTERNAL);
+        error_to_sender(fd, REASON_INTERNAL);
         return;
     }
     if (size > free_bytes) {
         printf("[%08" PRIx32 "] Refused %s: needs %" PRIu64 " bytes but only %" PRIu64
                " are free.\n", transfer_id, filename, size, free_bytes);
-        proto_send_error(fd, REASON_DISK_FULL);
+        error_to_sender(fd, REASON_DISK_FULL);
         return;
     }
 
@@ -257,7 +258,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     if (file == NULL) {
         fprintf(stderr, "[%08" PRIx32 "] Unable to create %s: %s\n", transfer_id, path,
                 strerror(errno));
-        proto_send_error(fd, REASON_INTERNAL);
+        error_to_sender(fd, REASON_INTERNAL);
         return;
     }
     if (proto_send_type(fd, ACCEPT) != 0) {
@@ -282,7 +283,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
         if (remove(path) != 0)
             perror("Unable to remove incomplete file");
         if (outcome > 0)
-            proto_send_error(fd, (enum ErrorReason)outcome);
+            error_to_sender(fd, (enum ErrorReason)outcome);
         return;
     }
 
@@ -369,6 +370,15 @@ static void cancel_to_sender(int fd, uint32_t transfer_id)
     /* Ctrl+C is already counted; the CANCEL itself must still be sent */
     net_set_cancel_base(NO_CANCEL);
     if (proto_send_cancel(fd, transfer_id) == 0)
+        net_drain_after_cancel(fd);
+}
+
+/* Report a failure. The sender may still be streaming chunks, and closing a socket with
+ * unread bytes sends a TCP reset that can destroy the ERROR before the sender reads it,
+ * so drain like after CANCEL. */
+static void error_to_sender(int fd, enum ErrorReason reason)
+{
+    if (proto_send_error(fd, reason) == 0)
         net_drain_after_cancel(fd);
 }
 
