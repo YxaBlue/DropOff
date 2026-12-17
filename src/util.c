@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -16,6 +17,8 @@
 
 #define PROGRESS_INTERVAL_MS 100    /* Redraw a terminal progress line at most this often */
 #define PROGRESS_STEP_PERCENT 10    /* Log a progress line every 10% when output is not a terminal */
+#define MAX_FILE_COPIES 999         /* Highest "(n)" tried for a taken name */
+#define PROGRESS_RATE_MIN_MS 200    /* Too early to estimate a speed before this */
 
 static atomic_uint sigint_count = 0;     /* Lock-free atomics are safe in a signal handler */
 static atomic_int cancel_users = 0;      /* Open begin/end pairs */
@@ -170,6 +173,33 @@ int util_sanitize_filename(const char *offered, char *output, size_t capacity)
     return util_copy_text(output, capacity, name);
 }
 
+int util_free_path(const char *directory, const char *filename, char *path, size_t capacity)
+{
+    /* "notes.txt" -> "notes (1).txt"; ".bashrc" has no extension */
+    const char *dot = strrchr(filename, '.');
+    if (dot == filename)
+        dot = NULL;
+    int stem = dot != NULL ? (int)(dot - filename) : (int)strlen(filename);
+    const char *extension = dot != NULL ? dot : "";
+
+    for (int copy = 0; copy <= MAX_FILE_COPIES; copy++) {
+        char name[NAME_MAX + 1];
+        int length = copy == 0 ? snprintf(name, sizeof(name), "%s", filename)
+                               : snprintf(name, sizeof(name), "%.*s (%d)%s", stem, filename, copy,
+                                          extension);
+        if (length < 0 || (size_t)length >= sizeof(name))
+            return -1;
+        length = snprintf(path, capacity, "%s/%s", directory, name);
+        if (length < 0 || (size_t)length >= capacity)
+            return -1;
+
+        struct stat information;
+        if (lstat(path, &information) < 0 && errno == ENOENT)
+            return 0;
+    }
+    return -1;
+}
+
 int util_free_space(const char *directory, uint64_t *bytes)
 {
     struct statvfs information;
@@ -277,9 +307,53 @@ void util_progress_start(struct Progress *progress, const char *label, uint32_t 
     progress->last_percent = -1;
     progress->printed = false;
     progress->interactive = isatty(STDOUT_FILENO) != 0;
-    clock_gettime(CLOCK_MONOTONIC, &progress->last_print);
+    clock_gettime(CLOCK_MONOTONIC, &progress->started);
+    progress->last_print = progress->started;
     /* Make the very first update print immediately */
     progress->last_print.tv_sec -= 1;
+}
+
+/* 1536 -> "1.5 KiB" */
+static void format_bytes(double bytes, char *text, size_t capacity)
+{
+    static const char *units[] = { "B", "KiB", "MiB", "GiB" };
+    int unit = 0;
+    while (bytes >= 1024 && unit < 3) {
+        bytes /= 1024;
+        unit++;
+    }
+    snprintf(text, capacity, "%.1f %s", bytes, units[unit]);
+}
+
+/* 75 -> "1:15" */
+static void format_duration(long seconds, char *text, size_t capacity)
+{
+    if (seconds >= 3600)
+        snprintf(text, capacity, "%ld:%02ld:%02ld", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    else
+        snprintf(text, capacity, "%ld:%02ld", seconds / 60, seconds % 60);
+}
+
+/* ", 12.3 MiB/s, 0:04 left" while running, ", 12.3 MiB/s, took 0:02" at the end */
+static void format_speed(const struct Progress *progress, uint64_t done, bool finished,
+                         char *text, size_t capacity)
+{
+    text[0] = '\0';
+    long elapsed = util_elapsed_ms(&progress->started);
+    if (elapsed < PROGRESS_RATE_MIN_MS || done == 0)
+        return;
+
+    double rate = (double)done * 1000.0 / (double)elapsed;
+    char speed[32];
+    char time[32];
+    format_bytes(rate, speed, sizeof(speed));
+    if (finished) {
+        format_duration(elapsed / 1000, time, sizeof(time));
+        snprintf(text, capacity, ", %s/s, took %s", speed, time);
+    } else {
+        format_duration((long)((double)(progress->total - done) / rate), time, sizeof(time));
+        snprintf(text, capacity, ", %s/s, %s left", speed, time);
+    }
 }
 
 void util_progress_update(struct Progress *progress, uint64_t done)
@@ -291,8 +365,11 @@ void util_progress_update(struct Progress *progress, uint64_t done)
         if (!finished && util_elapsed_ms(&progress->last_print) < PROGRESS_INTERVAL_MS)
             return;
 
-        printf("\r[%08" PRIx32 "] %s: %" PRIu64 " of %" PRIu64 " bytes (%d%%)%s",
-               progress->transfer_id, progress->label, done, progress->total, percent,
+        char speed[96];
+        format_speed(progress, done, finished, speed, sizeof(speed));
+        /* \033[K clears what is left of a longer previous line */
+        printf("\r[%08" PRIx32 "] %s: %" PRIu64 " of %" PRIu64 " bytes (%d%%)%s\033[K%s",
+               progress->transfer_id, progress->label, done, progress->total, percent, speed,
                finished ? "\n" : "");
         fflush(stdout);
         clock_gettime(CLOCK_MONOTONIC, &progress->last_print);
@@ -307,8 +384,10 @@ void util_progress_update(struct Progress *progress, uint64_t done)
     if (progress->last_percent == percent)
         return;
 
-    printf("[%08" PRIx32 "] %s: %" PRIu64 " of %" PRIu64 " bytes (%d%%)\n",
-           progress->transfer_id, progress->label, done, progress->total, percent);
+    char speed[96];
+    format_speed(progress, done, finished, speed, sizeof(speed));
+    printf("[%08" PRIx32 "] %s: %" PRIu64 " of %" PRIu64 " bytes (%d%%)%s\n",
+           progress->transfer_id, progress->label, done, progress->total, percent, speed);
     fflush(stdout);
     progress->last_percent = percent;
 }

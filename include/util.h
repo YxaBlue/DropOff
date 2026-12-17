@@ -37,6 +37,9 @@ bool util_is_printable_ascii(const char *text);
 /* Keep only the last path component of an offered name; fail for empty, "." or ".." */
 int util_sanitize_filename(const char *offered, char *output, size_t capacity);
 
+/* directory/filename, or "name (1).ext", "name (2).ext"... if taken. Returns 0, or -1 if none fits. */
+int util_free_path(const char *directory, const char *filename, char *path, size_t capacity);
+
 /* Free bytes available to normal users on the filesystem that holds a directory */
 int util_free_space(const char *directory, uint64_t *bytes);
 
@@ -53,11 +56,12 @@ void util_cancel_begin(void);
 void util_cancel_end(void);
 unsigned util_cancel_count(void);
 
-/* Progress of one transfer, printed as "X of Y bytes" */
+/* Progress of one transfer: "X of Y bytes (P%), speed, time left" */
 struct Progress {
     const char *label;
     uint32_t transfer_id;
     uint64_t total;
+    struct timespec started;
     struct timespec last_print;
     int last_percent;
     bool printed;

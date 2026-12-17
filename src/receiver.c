@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #define LISTEN_BACKLOG 16
+#define CREATE_ATTEMPTS 5       /* Tries when another transfer takes the same name */
 #define WAIT_POLL_MS 200        /* Stop and Ctrl+C check interval */
 
 /* One connection handed from the accept loop to its thread */
@@ -284,9 +285,8 @@ static void receive_transfer(int fd, const struct in_addr *sender)
         error_to_sender(fd, REASON_BAD_REQUEST);
         return;
     }
-    int length = snprintf(path, sizeof(path), "%s/%s", receive_dir, filename);
-    if (length < 0 || (size_t)length >= sizeof(path)) {
-        fprintf(stderr, "The destination path is too long.\n");
+    if (util_free_path(receive_dir, filename, path, sizeof(path)) < 0) {
+        fprintf(stderr, "No free name to save %s.\n", filename);
         error_to_sender(fd, REASON_INTERNAL);
         return;
     }
@@ -318,8 +318,14 @@ static void receive_transfer(int fd, const struct in_addr *sender)
         return;
     }
 
-    /* Create a new file, never replacing an existing one ("x" fails if the name is taken) */
-    FILE *file = fopen(path, "w+bx");
+    /* "x" never replaces a file; if another transfer just took the name, use the next one */
+    FILE *file = NULL;
+    for (int attempt = 0; attempt < CREATE_ATTEMPTS && file == NULL; attempt++) {
+        file = fopen(path, "w+bx");
+        if (file == NULL &&
+            (errno != EEXIST || util_free_path(receive_dir, filename, path, sizeof(path)) < 0))
+            break;
+    }
     if (file == NULL) {
         fprintf(stderr, "[%08" PRIx32 "] Unable to create %s: %s\n", transfer_id, path,
                 strerror(errno));
