@@ -45,6 +45,18 @@ static int add_file(struct FileList *list, const char *path)
 static int visit(const char *path, const struct stat *information, int type, struct FTW *where)
 {
     (void)where;
+
+    // Stop collection when part of the selected folder cannot be read
+    if (type == FTW_DNR) {
+        fprintf(stderr, "Unable to read folder %s.\n", path);
+        return 1;
+    }
+    if (type == FTW_NS) {
+        fprintf(stderr, "Unable to inspect %s.\n", path);
+        return 1;
+    }
+
+    // Collect regular files and skip symbolic links
     if (type == FTW_F && S_ISREG(information->st_mode))
         return add_file(walking, path) < 0 ? 1 : 0;
     return 0;
