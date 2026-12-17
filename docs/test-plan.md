@@ -103,13 +103,23 @@ Capture on the Wi-Fi or Ethernet interface (not `lo`) and save to `docs/captures
 | `transfer.pcapng` | `tcp.port == 45455` | Handshake, OFFER, ACCEPT, CHUNKs, FINISH, SUCCESS |
 | `decline.pcapng` | `tcp.port == 45455` | OFFER then DECLINE |
 | `cancel.pcapng` | `tcp.port == 45455` | CHUNKs then CANCEL |
+| `pair.pcapng` | `tcp.port == 45455` | PAIR then SUCCESS |
 
-Annotate one screenshot per capture showing where each message starts (see `docs/protocol.md` for byte layouts).
+Annotate one screenshot per capture showing where each message starts (see `docs/protocol.md` for byte layouts). `docs/captures/README.md` lists what each frame shows and breaks down the bytes of each message type.
 
 ## 6. Results
 
 | ID | Date | Tester | Machines | Result | Notes |
 |---|---|---|---|---|---|
-| Broadcast check | | | | | |
+| Broadcast check | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | DISCOVER reaches the other device through both 255.255.255.255 and 192.168.1.255, so the router does not isolate clients. The homelab's ufw (default DROP) dropped the ANNOUNCE replies until UDP 45454 and TCP 45455 were allowed from 192.168.1.0/24 (README, "Open the firewall"). |
 | A1–A6, M3–M6, M14, R3, R4 | 2026-12-16 | Automated (`tests/run_tests.sh`, 31 checks) | One WSL2 Ubuntu machine, loopback only | Pass | Release and AddressSanitizer builds. Also covers progress output, `--name` and menu validation. |
-| M1 | | | | | |
+| M1 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | Both directions: `ronmarch [150835a2] 192.168.1.15:45455` and `debian [51f7b585] 192.168.1.11:45455`. `docs/captures/discovery.pcapng` |
+| M2 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | One receiver named `same` on each machine, listed as `[2141ee88]` and `[ab3d3da0]`, both marked "same name as another device". |
+| M3 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | Paired from menu 3; the laptop printed "Pairing request from debian (192.168.1.11)". `docs/captures/pair.pcapng` |
+| M5 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | 38893-byte file sent to the paired device; SHA-256 verified on both sides. `docs/captures/transfer.pcapng` |
+| M8 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | "The receiver declined the file"; nothing saved. `docs/captures/decline.pcapng` |
+| M10 | 2026-12-17 | Ron | WSL2 Arch desktop to Arch laptop over Tailscale | Pass | Sender pressed Ctrl+C at 20% of 300 MiB; the receiver deleted the partial file. |
+| M11 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | Laptop pressed Ctrl+C at 10% of 20 MiB; the homelab printed "The receiver cancelled the transfer"; no partial file. `docs/captures/cancel.pcapng` |
+| M16 | 2026-12-18 | Ron | Arch laptop (192.168.1.15) and Debian 13 homelab (192.168.1.11), same home Wi-Fi | Pass | No Ubuntu machine was available, so Arch (gcc 16.2) and Debian 13 (gcc 14.2). Both build without warnings and pass `make test` (46 and 22 checks). Files sent both ways with matching SHA-256; 5 MiB laptop to homelab at 22.5 MiB/s. |
+| M17 | 2026-12-17 | Ron | Arch laptop | Pass | Valgrind: sender 0 errors, no leaks. Receiver no leaks; one 288-byte "possibly lost" block is the input thread still waiting for a line at exit. |
+| Large files | 2026-12-18 | Ron | WSL2 Arch desktop and Arch laptop | Pass | 100 MiB both ways over Tailscale (about 45 MiB/s) and 1 GiB on localhost (about 310 MiB/s); SHA-256 matches. |
