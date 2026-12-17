@@ -107,11 +107,6 @@ static int take_line(const char *prompt, char *line, size_t capacity, int timeou
 {
     pthread_once(&input_once, start_input_reader);
 
-    if (prompt != NULL) {
-        printf("%s", prompt);
-        fflush(stdout);
-    }
-
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
 
@@ -126,6 +121,12 @@ static int take_line(const char *prompt, char *line, size_t capacity, int timeou
         }
     }
     unsigned questions_seen = input_questions_asked;
+
+    // Claim the next answer before showing its prompt
+    if (prompt != NULL) {
+        printf("%s", prompt);
+        fflush(stdout);
+    }
 
     int result;
     while (true) {
