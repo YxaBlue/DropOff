@@ -1,5 +1,6 @@
 #include "cli.h"
 #include "discovery.h"
+#include "files.h"
 #include "input.h"
 #include "peers.h"
 #include "receiver.h"
@@ -271,13 +272,18 @@ static void action_send(void)
     if (choose_target(&target, &paired) < 0)
         return;
 
-    char path[PATH_BUF_LEN];
-    if (read_input("File to send: ", path, sizeof(path)) < 0 || path[0] == '\0') {
+    char input[PATH_BUF_LEN];
+    if (read_input("File, folder or pattern (e.g. ~/pics/*.jpg) to send: ", input,
+                   sizeof(input)) < 0 || input[0] == '\0') {
         printf("No file selected.\n");
         return;
     }
 
-    sender_send_file(&target, paired, path);
+    struct FileList files;
+    if (files_collect(input, &files) < 0)
+        return;
+    sender_send_files(&target, paired, files.paths, files.count);
+    files_free(&files);
 }
 
 static void action_receive(const struct Peer *self)

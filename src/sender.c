@@ -63,7 +63,7 @@ int sender_send_file(struct Peer *target, bool paired, const char *path)
     util_cancel_begin();
     net_set_cancel_base(util_cancel_count());
 
-    int result = -1;
+    int result = SENDER_UNREACHABLE;
     int fd = connect_to_target(target, paired);
     if (fd >= 0) {
         result = run_transfer(file, fd, filename, (uint64_t)information.st_size, digest);
@@ -74,6 +74,29 @@ int sender_send_file(struct Peer *target, bool paired, const char *path)
     net_set_cancel_base(NO_CANCEL);
     fclose(file);
     return result;
+}
+
+int sender_send_files(struct Peer *target, bool paired, char *const *paths, size_t count)
+{
+    size_t sent = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (count > 1)
+            printf("\n(%zu of %zu) %s\n", i + 1, count, paths[i]);
+
+        unsigned cancel_base = util_cancel_count();
+        int result = sender_send_file(target, paired, paths[i]);
+        if (result == 0)
+            sent++;
+        if (util_cancel_count() != cancel_base || result == SENDER_UNREACHABLE) {
+            if (i + 1 < count)
+                printf("Stopped; %zu file%s not sent.\n", count - i - 1, count - i - 1 == 1 ? "" : "s");
+            break;
+        }
+    }
+
+    if (count > 1)
+        printf("Sent %zu of %zu files.\n", sent, count);
+    return sent == count ? 0 : -1;
 }
 
 /* Connect to the receiver. For a paired device, search again if the stored address fails.

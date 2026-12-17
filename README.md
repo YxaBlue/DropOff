@@ -108,7 +108,7 @@ Everything else is done from the menu:
 
 | Menu | What it does |
 |---|---|
-| `1` Send a file | Pick a paired device, `d` to discover nearby devices, or `m` (or `connect <ip> [port]`) to type an address. Then enter the file path. Press Ctrl+C to cancel. Incoming files keep arriving meanwhile. |
+| `1` Send a file | Pick a paired device, `d` to discover nearby devices, or `m` (or `connect <ip> [port]`) to type an address. Then enter a file, a folder (every file inside is sent) or a pattern such as `~/pics/*.jpg`. Each file is offered separately. Press Ctrl+C to cancel. Incoming files keep arriving meanwhile. |
 | `2` Wait for files | Stay on a waiting screen instead of the menu. Each offer asks `y/n` (declined after 60 s). Press Ctrl+C to go back to the menu, or to cancel a running transfer. |
 | `3` Discover devices | Broadcast DISCOVER and list the devices that answer. Enter a number to pair with one. |
 | `4` Paired devices | List the address book, `d` to discover and pair, `r` to remove a pairing. |
@@ -118,7 +118,7 @@ Everything else is done from the menu:
 
 Ctrl+C cancels every transfer running on this device (sending and receiving). When nothing is running, it quits.
 
-Files are saved to `~/DropOff/` by default. Settings and the address book live in `~/.dropoff/`.
+Files are saved to `~/DropOff/` by default. If a name is taken, the new file is saved as `name (1).ext`. Settings and the address book live in `~/.dropoff/`.
 
 ---
 
@@ -145,6 +145,7 @@ dropoff/
 | Protocol spec | `docs/protocol.md` | M1 | Message formats, ports, error codes |
 | Discovery | `discovery.c/.h` | M1 | DISCOVER/ANNOUNCE, peer list, rediscovery |
 | Sender | `sender.c/.h` | M2 | TCP client, OFFER, chunk loop, FINISH, CANCEL |
+| File selection | `files.c/.h` | M3 | Expand a file, folder or pattern into the files to send |
 | Receiver | `receiver.c/.h` | M3 | TCP listener (pthreads), prompt, save file, safe names, disk check |
 | Framing | `proto.c/.h`, `net.c/.h` | M4 | Header pack/unpack, `send_all` / `recv_all` |
 | Integrity and pairing | `hash.c/.h`, `peers.c/.h` | M4 | SHA-256, address book on disk |

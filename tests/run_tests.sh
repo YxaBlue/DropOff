@@ -162,6 +162,30 @@ answer 2 y
 check "B2 send and receive at once: sender verified" wait_count "$RX_LOG" "verified by the receiver" 1
 check "B2 send and receive at once: file received" same_file "$WORK/self.bin" "$OUT/self.bin"
 
+# B5: a folder sends every file inside it, including subfolders
+mkdir -p "$WORK/folder/sub"
+head -c 3000 /dev/urandom > "$WORK/folder/f1.bin"
+head -c 4000 /dev/urandom > "$WORK/folder/sub/f2.bin"
+printf '1\nm\n127.0.0.1\n%s\n' "$WORK/folder" >&7
+answer 3 y
+answer 4 y
+check "B5 folder: both files sent" wait_count "$RX_LOG" "Sent 2 of 2 files" 1
+check "B5 folder: file in the folder" same_file "$WORK/folder/f1.bin" "$OUT/f1.bin"
+check "B5 folder: file in a subfolder" same_file "$WORK/folder/sub/f2.bin" "$OUT/f2.bin"
+
+# B6: a pattern sends the matching files; a declined one does not stop the rest
+mkdir -p "$WORK/pattern"
+printf 'a\n' > "$WORK/pattern/p1.txt"
+printf 'b\n' > "$WORK/pattern/p2.txt"
+printf 'c\n' > "$WORK/pattern/skip.bin"
+printf '1\nm\n127.0.0.1\n%s\n' "$WORK/pattern/*.txt" >&7
+answer 5 n
+answer 6 y
+check "B6 pattern: one sent, one declined" wait_count "$RX_LOG" "Sent 1 of 2 files" 1
+check "B6 pattern: declined file not saved" no_file "$OUT/p1.txt"
+check "B6 pattern: accepted file saved" same_file "$WORK/pattern/p2.txt" "$OUT/p2.txt"
+check "B6 pattern: other files left out" no_file "$OUT/skip.bin"
+
 # B3: discovery leaves this device out
 echo 3 >&7
 check "B3 discovery leaves this device out" wait_count "$RX_LOG" "No devices found" 1
