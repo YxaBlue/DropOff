@@ -50,7 +50,7 @@ Scope notes:
   and incomplete transfers on localhost
 - [ ] Test cancelled transfers and remaining failure cases
 - [ ] Verify transfers between two Linux machines
-- [ ] Document the protocol and capture discovery and transfer traffic in Wireshark
+- [ ] Capture discovery and transfer traffic in Wireshark (protocol is documented)
 
 ---
 

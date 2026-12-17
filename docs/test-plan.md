@@ -1,5 +1,3 @@
-DO NOT MODIFY THIS
-
 # DropOff test plan (T08)
 
 This plan covers the test environment, the broadcast check that must pass before the demo, and the test cases for every feature. Record results in the table at the end.
@@ -70,6 +68,7 @@ Run `make test` (it runs `tests/run_tests.sh`). The script starts a receiver and
 | A4 | Receiver declines | Sender prints "declined", no file saved |
 | A5 | Same name sent twice | Second copy is saved as `small (1).txt`, first copy is untouched (DropOff never overwrites) |
 | A6 | Discovery on localhost | Sender's device list shows the receiver's nickname |
+| P1 | Pairing notification | Receiver prints `Pairing request from pairer (...)`, sender prints `Paired with rx.`, `peers.conf` has the entry |
 
 ## 4. Manual test cases (two machines)
 
@@ -112,4 +111,6 @@ Annotate one screenshot per capture showing where each message starts (see `docs
 |---|---|---|---|---|---|
 | Broadcast check | | | | | |
 | A1–A6, M3–M6, M14, R3, R4 | 2026-12-16 | Automated (`tests/run_tests.sh`, 31 checks) | One WSL2 Ubuntu machine, loopback only | Pass | Release and AddressSanitizer builds. Also covers progress output, `--name` and menu validation. |
+| A1–A8, P1, M3–M6, M14, R1–R4, B1–B6, C1–C3, F1–F11 | 2026-12-18 | Automated (`make test`: 48 + 22 checks) | One WSL2 Ubuntu 24.04 machine, loopback only | Pass | Release and AddressSanitizer builds, no warnings, no sanitizer reports. |
+| M17 | 2026-12-18 | Valgrind 3.22 on a debug build (one send, one receive, 300 KB) | WSL2 Ubuntu 24.04, loopback | Pass with a note | No invalid reads or writes, no definite or indirect leaks, file identical. Valgrind may list the stack of the stdin reader thread as 'possibly lost' because that thread is still blocked in `read()` at exit. It is not a leak. |
 | M1 | | | | | |

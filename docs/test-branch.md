@@ -99,19 +99,18 @@ Not covered by automation (see `docs/test-plan.md` section 4): two-machine disco
 
 These were found while reading the branch. None were changed as part of this document.
 
-1. **`PAIR` is not in the spec.** `include/proto.h` defines `PAIR = 11`, and `proto.c`, `cli.c` and `receiver.c` use it: when pairing, the sender connects, sends `0x0B` + nickname + `\n`, and the receiver prints "Pairing request from ..." and replies `SUCCESS`. `docs/protocol.md` still says valid types are 1 to 10 and that pairing "has no wire message". Per the team rule (spec first), the spec should be updated.
-2. **The Wireshark dissector already decodes `PAIR`** (`tools/wireshark/dropoff.lua`), so only the written spec is behind.
-3. **No automated test for the `PAIR` flow.** `run_tests.sh` pairs through menu 3, which now sends `PAIR`, so it is exercised indirectly, but no test checks for the "Pairing request from" line or a refused pairing.
+1. **`PAIR` was missing from the spec.** Fixed: `docs/protocol.md` now defines `PAIR` (type 11) and the pairing flow.
+2. **The Wireshark dissector already decodes `PAIR`** (`tools/wireshark/dropoff.lua`).
+3. **Pairing notification test added** (`P1` in `tests/run_tests.sh`). A refused or unreachable pairing is still untested.
 4. **`PAIR` is unauthenticated.** Any host can make a receiver print a pairing request; the receiver cannot decline it, and the pair is saved only on the sender side. This is fine for the course scope but worth stating in the report.
 5. **Style drift in new code.** The `PAIR` additions use `//` comments and `char* name` spacing, while the rest of the code uses `/* */` and `char *name`.
 6. **README is partly stale.** Its TODO list still has unchecked items that this document does not confirm (cancel tests on two machines, two-machine verification, captures, TLS), and the module table does not mention pairing notification. The README also says `make test` runs only `run_tests.sh` in one place (section 7) while the Makefile runs both scripts.
-7. **Results table is nearly empty.** `docs/test-plan.md` section 6 records only the 2026-12-16 loopback run; no two-machine results are recorded yet.
-8. **Spec files carry a "DO NOT MODIFY THIS" first line** (`docs/protocol.md`, `docs/test-plan.md`). Items 1 and 7 need that to be lifted or confirmed with the owner before editing.
+7. **Results table has no two-machine results yet.** Loopback results and the Valgrind run are recorded in `docs/test-plan.md`.
+8. **The "DO NOT MODIFY THIS" first line was removed** from `docs/protocol.md` and `docs/test-plan.md` at the user's request.
 
-## 8. Suggested next steps
+## 8. Remaining next steps
 
-1. Update `docs/protocol.md` with the `PAIR` message (type 11, nickname line, `SUCCESS` reply).
-2. Add an automated test for pairing notification.
-3. Run the two-machine manual tests (M1, M2, M7 to M13, M16) and record them in the test plan.
-4. Capture the four Wireshark files into `docs/captures/`.
-5. Run `make asan` and Valgrind (M17) on the current branch tip.
+These need real hardware and could not be done from a single machine:
+
+1. Run the two-machine manual tests (M1, M2, M7 to M13, M16) and record them in the test plan.
+2. Capture the four Wireshark files into `docs/captures/` on a real network interface.
