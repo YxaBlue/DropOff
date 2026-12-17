@@ -32,8 +32,9 @@ Rules for every message:
 | 8 | `FINISH` | TCP | Sender |
 | 9 | `CANCEL` | TCP | Either side |
 | 10 | `CHUNK` | TCP | Sender |
+| 11 | `PAIR` | TCP | Sender (pairing notification) |
 
-A type byte outside 1–10 is a protocol error and the connection is closed.
+A type byte outside 1–11 is a protocol error and the connection is closed.
 
 ### Constants
 
@@ -56,11 +57,11 @@ Nicknames use only `A–Z a–z 0–9 . _ -` so they can be printed and stored s
 | 0 | 1 | type = 6 |
 | 1 | 4 | `discovery_id` (u32, random per search) |
 
-The sender sends it from an ephemeral UDP port, with `SO_BROADCAST`, to:
+The sender sends it from UDP port 45454 (bound with `SO_REUSEADDR`, so it can share the port with its own responder), with `SO_BROADCAST`, to:
 
 1. `255.255.255.255:45454` (limited broadcast),
 2. the broadcast address of every IPv4 interface that is up (for example `192.168.1.255`), because the limited broadcast only leaves through the default route,
-3. `127.0.0.1:45454`, so a receiver on the same machine also answers (testing).
+3. `127.255.255.255:45454` (loopback broadcast), so a receiver on the same machine also answers, even when it shares the port.
 
 ### ANNOUNCE (24 + n bytes)
 
@@ -128,7 +129,7 @@ Example for `notes.txt` of 1200 bytes with transfer ID `0x1A2B3C4D`:
 01 1A 2B 3C 4D 6E 6F 74 65 73 2E 74 78 74 0A 31 32 30 30 0A
 ```
 
-The receiver keeps only the part after the last `/` and rejects `.`, `..` and empty names. It never overwrites an existing file: if the name is taken it saves as `name (1).ext`, `name (2).ext` and so on, up to `(999)`. A name starting with `.` (such as `.bashrc`) has no extension, so it becomes `.bashrc (1)`. The `transfer_id` appears in both devices' logs and is repeated in `CANCEL`.
+The receiver keeps only the part after the last `/` and rejects `.`, `..` and empty names. It never overwrites an existing file: if the name is taken it saves as `name (1).ext`, `name (2).ext` and so on, up to `(999)`. A name starting with `.` (such as `.bashrc`) has no extension, so it becomes `.bashrc (1)`. If a copy name would be longer than 255 bytes, the stem is shortened (the extension is kept when it fits). The `transfer_id` appears in both devices' logs and is repeated in `CANCEL`.
 
 ### ACCEPT, DECLINE, SUCCESS (1 byte each)
 
@@ -185,6 +186,15 @@ Either side can cancel (Ctrl+C in DropOff):
 
 After sending CANCEL, a device half-closes the connection and discards incoming data for up to 2 seconds before closing, so the CANCEL is not lost to a TCP reset. The receiver does the same after sending ERROR, because the sender may still be sending chunks. The receiver deletes the partial file.
 
+### PAIR (2 + n bytes)
+
+| Size | Field |
+|---|---|
+| 1 | type = 11 |
+| n | the sender's nickname (1–32 bytes), then `\n` |
+
+Sent instead of OFFER, on its own connection, when a user pairs with this device. The receiver prints "Pairing request from <nickname> (<ip>)" without prompting and answers `SUCCESS`, or `ERROR` `BAD_REQUEST` if the nickname is invalid. Then the connection closes.
+
 ## 4. Timeouts
 
 | Where | Timeout | Result |
@@ -197,7 +207,7 @@ After sending CANCEL, a device half-closes the connection and discards incoming 
 
 ## 5. Pairing and rediscovery
 
-Pairing is local only and has no wire message. The address book is `~/.dropoff/peers.conf`, one device per line:
+When a user pairs with a discovered device, the sender first sends it a `PAIR` notification (section 3) and saves the device only after the receiver answers `SUCCESS`. The address book is `~/.dropoff/peers.conf`, one device per line:
 
 ```
 nickname|device_id_hex|ipv4|port
@@ -218,6 +228,6 @@ device_id=0f1e2d3c4b5a69788796a5b4c3d2e1f0
 - Discovery: `udp.port == 45454`
 - Transfer: `tcp.port == 45455`
 
-In a transfer capture, the first payload byte of the sender's first segment is `01` (OFFER); the receiver's first byte is `02`, `03` or `05`. Each `0a` (CHUNK) is followed by a 4-byte length.
+In a transfer capture, the first payload byte of the sender's first segment is `01` (OFFER) or `0b` (PAIR); the receiver's first byte is `02`, `03` or `05` after an OFFER, and `04` after a PAIR. Each `0a` (CHUNK) is followed by a 4-byte length.
 
 `tools/wireshark/dropoff.lua` decodes both ports (`tshark -X lua_script:tools/wireshark/dropoff.lua`, display filters `dropoff` and `dropoff_discovery`). Capture without a snapshot length limit (`-s`): packets cut short are skipped, so their messages are missing from the output.
