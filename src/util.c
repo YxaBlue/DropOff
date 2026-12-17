@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,8 +17,8 @@
 #define PROGRESS_INTERVAL_MS 100    /* Redraw a terminal progress line at most this often */
 #define PROGRESS_STEP_PERCENT 10    /* Log a progress line every 10% when output is not a terminal */
 
-static volatile sig_atomic_t sigint_count = 0;
-static volatile sig_atomic_t cancel_enabled = 0;
+static atomic_uint sigint_count = 0;     /* Lock-free atomics are safe in a signal handler */
+static atomic_int cancel_users = 0;      /* Open begin/end pairs */
 
 int util_copy_text(char *destination, size_t capacity, const char *source)
 {
@@ -218,15 +219,17 @@ int util_start_thread(void *(*function)(void *), void *argument, bool detached, 
 static void handle_sigint(int signal_number)
 {
     (void)signal_number;
+    int saved_errno = errno;
 
-    /* Outside a transfer or receive mode Ctrl+C keeps its normal meaning: quit */
-    if (!cancel_enabled) {
+    /* Nothing running: quit as usual */
+    if (atomic_load(&cancel_users) == 0) {
         signal(SIGINT, SIG_DFL);
         raise(SIGINT);
-        return;
+    } else {
+        atomic_fetch_add(&sigint_count, 1);
     }
 
-    sigint_count++;
+    errno = saved_errno;
 }
 
 int util_install_signals(void)
@@ -250,82 +253,19 @@ int util_install_signals(void)
     return 0;
 }
 
-void util_cancel_enable(bool enabled)
+void util_cancel_begin(void)
 {
-    cancel_enabled = enabled ? 1 : 0;
+    atomic_fetch_add(&cancel_users, 1);
+}
+
+void util_cancel_end(void)
+{
+    atomic_fetch_sub(&cancel_users, 1);
 }
 
 unsigned util_cancel_count(void)
 {
-    return (unsigned)sigint_count;
-}
-
-int util_read_line(const char *prompt, char *line, size_t capacity, int timeout_ms,
-                   unsigned cancel_base)
-{
-    if (prompt != NULL) {
-        printf("%s", prompt);
-        fflush(stdout);
-    }
-
-    struct timespec start;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-
-    /* Read byte by byte with read(), so poll() never misses data hidden in a stdio buffer */
-    size_t length = 0;
-    bool too_long = false;
-    while (true) {
-        if (cancel_base != NO_CANCEL && util_cancel_count() != cancel_base)
-            return UTIL_INTERRUPTED;
-
-        int wait_ms = -1;
-        if (timeout_ms >= 0) {
-            long remaining = timeout_ms - util_elapsed_ms(&start);
-            if (remaining <= 0)
-                return UTIL_TIMEOUT;
-            wait_ms = remaining < 200 ? (int)remaining : 200;
-        } else if (cancel_base != NO_CANCEL) {
-            wait_ms = 200;
-        }
-
-        struct pollfd waiting = { .fd = STDIN_FILENO, .events = POLLIN };
-        int ready = poll(&waiting, 1, wait_ms);
-        if (ready < 0) {
-            if (errno == EINTR)
-                continue;
-            perror("Unable to wait for input");
-            return UTIL_EOF;
-        }
-        if (ready == 0)
-            continue;
-
-        char character;
-        ssize_t count = read(STDIN_FILENO, &character, 1);
-        if (count < 0) {
-            if (errno == EINTR || errno == EAGAIN)
-                continue;
-            perror("Unable to read input");
-            return UTIL_EOF;
-        }
-        if (count == 0) {
-            /* End of input: a last line without a newline still counts */
-            if (length == 0 && !too_long)
-                return UTIL_EOF;
-            break;
-        }
-
-        if (character == '\n')
-            break;
-
-        /* Keep reading an oversized line so its tail is not taken as the next answer */
-        if (length + 1 < capacity)
-            line[length++] = character;
-        else
-            too_long = true;
-    }
-
-    line[length] = '\0';
-    return too_long ? UTIL_TOO_LONG : UTIL_OK;
+    return atomic_load(&sigint_count);
 }
 
 void util_progress_start(struct Progress *progress, const char *label, uint32_t transfer_id,

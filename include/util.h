@@ -12,13 +12,6 @@
 #define PATH_BUF_LEN 4096
 #define NO_CANCEL 0xFFFFFFFFu       /* cancel_base value that disables the Ctrl+C check */
 
-/* Results of util_read_line (0 is success, negative is failure) */
-#define UTIL_OK 0
-#define UTIL_EOF (-1)               /* End of input or a read error */
-#define UTIL_TOO_LONG (-2)          /* Line did not fit; the rest was discarded */
-#define UTIL_TIMEOUT (-3)
-#define UTIL_INTERRUPTED (-4)       /* Ctrl+C arrived while waiting */
-
 /* Copy a string into a fixed buffer, failing instead of truncating */
 int util_copy_text(char *destination, size_t capacity, const char *source);
 
@@ -53,15 +46,11 @@ long util_elapsed_ms(const struct timespec *start);
 /* Start a detached thread with SIGINT blocked so Ctrl+C always reaches the main thread */
 int util_start_thread(void *(*function)(void *), void *argument, bool detached, void *thread_out);
 
-/* Read one line from stdin without stdio buffering, so waiting with poll() is reliable.
- * timeout_ms < 0 waits forever. cancel_base is compared with util_cancel_count(). */
-int util_read_line(const char *prompt, char *line, size_t capacity, int timeout_ms,
-                   unsigned cancel_base);
-
-/* Ctrl+C handling. While cancel is enabled, SIGINT only counts; otherwise it ends the program.
- * Code that wants to react remembers util_cancel_count() and compares it later. */
+/* While any begin/end pair is open, Ctrl+C only bumps util_cancel_count() (cancelling
+ * transfers); otherwise it quits. */
 int util_install_signals(void);
-void util_cancel_enable(bool enabled);
+void util_cancel_begin(void);
+void util_cancel_end(void);
 unsigned util_cancel_count(void);
 
 /* Progress of one transfer, printed as "X of Y bytes" */

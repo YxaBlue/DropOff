@@ -1,5 +1,6 @@
 #include "cli.h"
 #include "discovery.h"
+#include "input.h"
 #include "peers.h"
 #include "receiver.h"
 #include "sender.h"
@@ -29,9 +30,16 @@ static void pair_peer(const struct Peer *peer);
 
 int cli_run(const struct Peer *self)
 {
+    /* Sending still works if receiving can't start */
+    receiver_start(self);
+    printf("\n");
+
+    int choice;
     while (true) {
         print_menu();
-        int choice = read_choice();
+        choice = read_choice();
+        if (choice <= 0)
+            break;      /* 0 is Exit, -1 is the end of input */
 
         switch (choice) {
             case 1:
@@ -46,14 +54,12 @@ int cli_run(const struct Peer *self)
             case 4:
                 action_pairing();
                 break;
-            case 0:
-                return 0;
-            default:
-                /* End of input */
-                return -1;
         }
         printf("\n");
     }
+
+    receiver_stop();
+    return choice == 0 ? 0 : -1;
 }
 
 static void print_menu(void)
@@ -61,7 +67,7 @@ static void print_menu(void)
     printf("DropOff v0.1.0\n\n");
     printf("What would you like to do?\n\n");
     printf("  (1) Send a file\n");
-    printf("  (2) Receive a file\n");
+    printf("  (2) Wait for files\n");
     printf("  (3) Discover devices\n");
     printf("  (4) Paired devices\n");
     printf("  (0) Exit\n\n");
@@ -71,10 +77,10 @@ static void print_menu(void)
 static int read_input(const char *prompt, char *line, size_t capacity)
 {
     while (true) {
-        int result = util_read_line(prompt, line, capacity, -1, NO_CANCEL);
-        if (result == UTIL_OK)
+        int result = input_read_line(prompt, line, capacity, -1, NO_CANCEL);
+        if (result == INPUT_OK)
             return 0;
-        if (result != UTIL_TOO_LONG)
+        if (result != INPUT_TOO_LONG)
             return -1;
         printf("Input is too long.\n");
     }
@@ -276,7 +282,7 @@ static void action_send(void)
 
 static void action_receive(const struct Peer *self)
 {
-    receiver_run(self);
+    receiver_wait(self);
 }
 
 /* Save a discovered device to the address book */
@@ -296,7 +302,7 @@ static void action_discover(void)
     if (count < 0)
         return;
     if (count == 0) {
-        printf("No devices found. Make sure the other device is in receive mode on the same network.\n");
+        printf("No devices found. Make sure DropOff is running on the other device and that it is on the same network.\n");
         return;
     }
 

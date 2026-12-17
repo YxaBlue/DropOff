@@ -1,11 +1,13 @@
 #include "receiver.h"
 #include "discovery.h"
+#include "input.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +16,7 @@
 #include <unistd.h>
 
 #define LISTEN_BACKLOG 16
-#define ACCEPT_POLL_MS 200      /* How often the accept loop looks for Ctrl+C */
+#define WAIT_POLL_MS 200        /* Stop and Ctrl+C check interval */
 
 /* One connection handed from the accept loop to its thread */
 struct Connection {
@@ -32,6 +34,11 @@ enum Answer {
 
 static char receive_dir[PATH_BUF_LEN];
 
+static int listener = -1;
+static pthread_t accept_thread;
+static atomic_bool accept_stop_requested;
+static bool running = false;
+
 /* Only one offer is shown to the user at a time, since they all read the same keyboard */
 static pthread_mutex_t prompt_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -40,6 +47,7 @@ static pthread_mutex_t active_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t active_idle = PTHREAD_COND_INITIALIZER;
 static int active_count = 0;
 
+static void *accept_senders(void *argument);
 static void *handle_connection(void *argument);
 static void receive_transfer(int fd, const struct in_addr *sender);
 static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t size,
@@ -50,23 +58,26 @@ static int verify_file(int fd, FILE *file, uint32_t transfer_id);
 static int active_get(void);
 static void active_change(int delta);
 static void cancel_to_sender(int fd, uint32_t transfer_id);
+static void error_to_sender(int fd, enum ErrorReason reason);
 
-int receiver_run(const struct Peer *self)
+int receiver_start(const struct Peer *self)
 {
+    if (running)
+        return 0;
     if (util_receive_dir(receive_dir, sizeof(receive_dir)) < 0)
         return -1;
 
-    int listener = socket(AF_INET, SOCK_STREAM, 0);
-    if (listener < 0) {
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) {
         perror("Unable to create socket");
         return -1;
     }
 
     /* Allow the port to be reused right after a previous run ended */
     int reuse = 1;
-    if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+    if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
         perror("Unable to reuse port");
-        close(listener);
+        close(sock);
         return -1;
     }
 
@@ -75,22 +86,70 @@ int receiver_run(const struct Peer *self)
         .sin_port = htons(DROPOFF_PORT),
         .sin_addr.s_addr = htonl(INADDR_ANY)
     };
-    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(listener, LISTEN_BACKLOG) < 0) {
-        perror("Unable to listen to port");
-        close(listener);
+    if (bind(sock, (struct sockaddr *)&address, sizeof(address)) < 0 ||
+        listen(sock, LISTEN_BACKLOG) < 0) {
+        if (errno == EADDRINUSE)
+            fprintf(stderr, "Port %d is in use (is DropOff already running?), so this device "
+                    "can send files but not receive them.\n", DROPOFF_PORT);
+        else
+            perror("Unable to listen to port");
+        close(sock);
         return -1;
     }
 
-    /* Answer discovery requests while waiting, so senders can find this device */
+    listener = sock;
+    atomic_store(&accept_stop_requested, false);
+    if (util_start_thread(accept_senders, NULL, false, &accept_thread) < 0) {
+        close(listener);
+        listener = -1;
+        return -1;
+    }
+    running = true;
+
     if (discovery_responder_start(self) < 0)
         fprintf(stderr, "Senders will not discover this device; they can still connect by IP.\n");
 
+    printf("Receiving files in the background as \"%s\" on port %d. Files are saved to %s.\n",
+           self->nickname, DROPOFF_PORT, receive_dir);
+    return 0;
+}
+
+void receiver_stop(void)
+{
+    if (!running)
+        return;
+
+    atomic_store(&accept_stop_requested, true);
+    pthread_join(accept_thread, NULL);
+    close(listener);
+    listener = -1;
+    discovery_responder_stop();
+
+    int active = active_get();
+    if (active > 0) {
+        printf("Waiting for %d incoming transfer%s to finish. Press Ctrl+C to cancel.\n", active,
+               active == 1 ? "" : "s");
+        util_cancel_begin();
+        pthread_mutex_lock(&active_lock);
+        while (active_count > 0)
+            pthread_cond_wait(&active_idle, &active_lock);
+        pthread_mutex_unlock(&active_lock);
+        util_cancel_end();
+    }
+    running = false;
+}
+
+int receiver_wait(const struct Peer *self)
+{
+    if (receiver_start(self) < 0)
+        return -1;
+
     printf("Listening on port %d as \"%s\". Files are saved to %s.\n"
-           "Press Ctrl+C to stop receiving.\n", DROPOFF_PORT, self->nickname, receive_dir);
+           "Press Ctrl+C to go back to the menu.\n", DROPOFF_PORT, self->nickname,
+           receive_dir);
     fflush(stdout);
 
-    util_cancel_enable(true);
+    util_cancel_begin();
     unsigned cancel_base = util_cancel_count();
     while (true) {
         /* Ctrl+C: cancel running transfers (their threads see it too), or stop if none run */
@@ -100,8 +159,22 @@ int receiver_run(const struct Peer *self)
             cancel_base = util_cancel_count();
         }
 
+        struct timespec pause = { .tv_sec = 0, .tv_nsec = WAIT_POLL_MS * 1000 * 1000 };
+        nanosleep(&pause, NULL);
+    }
+    util_cancel_end();
+
+    printf("Stopped waiting. Files are still received in the background.\n");
+    return 0;
+}
+
+/* One thread per connection */
+static void *accept_senders(void *argument)
+{
+    (void)argument;
+    while (!atomic_load(&accept_stop_requested)) {
         struct pollfd waiting = { .fd = listener, .events = POLLIN };
-        int ready = poll(&waiting, 1, ACCEPT_POLL_MS);
+        int ready = poll(&waiting, 1, WAIT_POLL_MS);
         if (ready < 0) {
             if (errno != EINTR)
                 perror("Unable to wait for senders");
@@ -128,26 +201,18 @@ int receiver_run(const struct Peer *self)
         connection->fd = fd;
         connection->sender = source.sin_addr;
 
-        /* Count it before the thread starts so Ctrl+C cannot miss it */
+        /* Count before the thread starts so Ctrl+C and receiver_stop can't miss it */
         active_change(1);
+        util_cancel_begin();
         if (util_start_thread(handle_connection, connection, true, NULL) < 0) {
+            util_cancel_end();
             active_change(-1);
             close(fd);
             free(connection);
         }
     }
 
-    /* Wait for the transfers that were cancelled to finish cleaning up */
-    pthread_mutex_lock(&active_lock);
-    while (active_count > 0)
-        pthread_cond_wait(&active_idle, &active_lock);
-    pthread_mutex_unlock(&active_lock);
-
-    discovery_responder_stop();
-    close(listener);
-    util_cancel_enable(false);
-    printf("Stopped receiving.\n");
-    return 0;
+    return NULL;
 }
 
 static int active_get(void)
@@ -178,6 +243,7 @@ static void *handle_connection(void *argument)
 
     receive_transfer(connection.fd, &connection.sender);
     close(connection.fd);
+    util_cancel_end();
     active_change(-1);
     return NULL;
 }
@@ -194,7 +260,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
         return;
     if (message != OFFER) {
         fprintf(stderr, "Expected an OFFER message.\n");
-        proto_send_error(fd, REASON_BAD_REQUEST);
+        error_to_sender(fd, REASON_BAD_REQUEST);
         return;
     }
 
@@ -205,7 +271,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     if (result != 0) {
         if (result == NET_BAD_DATA) {
             fprintf(stderr, "The sender sent an invalid offer.\n");
-            proto_send_error(fd, REASON_BAD_REQUEST);
+            error_to_sender(fd, REASON_BAD_REQUEST);
         }
         return;
     }
@@ -215,26 +281,26 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     char path[PATH_BUF_LEN];
     if (util_sanitize_filename(offered, filename, sizeof(filename)) < 0) {
         fprintf(stderr, "The sender offered an invalid filename.\n");
-        proto_send_error(fd, REASON_BAD_REQUEST);
+        error_to_sender(fd, REASON_BAD_REQUEST);
         return;
     }
     int length = snprintf(path, sizeof(path), "%s/%s", receive_dir, filename);
     if (length < 0 || (size_t)length >= sizeof(path)) {
         fprintf(stderr, "The destination path is too long.\n");
-        proto_send_error(fd, REASON_INTERNAL);
+        error_to_sender(fd, REASON_INTERNAL);
         return;
     }
 
     /* Refuse before bothering the user if the file cannot fit */
     uint64_t free_bytes;
     if (util_free_space(receive_dir, &free_bytes) < 0) {
-        proto_send_error(fd, REASON_INTERNAL);
+        error_to_sender(fd, REASON_INTERNAL);
         return;
     }
     if (size > free_bytes) {
         printf("[%08" PRIx32 "] Refused %s: needs %" PRIu64 " bytes but only %" PRIu64
                " are free.\n", transfer_id, filename, size, free_bytes);
-        proto_send_error(fd, REASON_DISK_FULL);
+        error_to_sender(fd, REASON_DISK_FULL);
         return;
     }
 
@@ -257,7 +323,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     if (file == NULL) {
         fprintf(stderr, "[%08" PRIx32 "] Unable to create %s: %s\n", transfer_id, path,
                 strerror(errno));
-        proto_send_error(fd, REASON_INTERNAL);
+        error_to_sender(fd, REASON_INTERNAL);
         return;
     }
     if (proto_send_type(fd, ACCEPT) != 0) {
@@ -282,7 +348,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
         if (remove(path) != 0)
             perror("Unable to remove incomplete file");
         if (outcome > 0)
-            proto_send_error(fd, (enum ErrorReason)outcome);
+            error_to_sender(fd, (enum ErrorReason)outcome);
         return;
     }
 
@@ -333,25 +399,25 @@ static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t
             break;
 
         char reply[16];
-        int result = util_read_line("Accept this file? (y/n): ", reply, sizeof(reply),
+        int result = input_read_answer("Accept this file? (y/n): ", reply, sizeof(reply),
                                     (int)remaining, cancel_base);
-        if (result == UTIL_INTERRUPTED) {
+        if (result == INPUT_INTERRUPTED) {
             answer = ANSWER_CANCELLED;
             break;
         }
-        if (result == UTIL_TIMEOUT) {
+        if (result == INPUT_TIMEOUT) {
             answer = ANSWER_TIMEOUT;
             break;
         }
-        if (result == UTIL_EOF) {
+        if (result == INPUT_EOF) {
             answer = ANSWER_DECLINE;
             break;
         }
-        if (result == UTIL_OK && (strcmp(reply, "y") == 0 || strcmp(reply, "Y") == 0)) {
+        if (result == INPUT_OK && (strcmp(reply, "y") == 0 || strcmp(reply, "Y") == 0)) {
             answer = ANSWER_ACCEPT;
             break;
         }
-        if (result == UTIL_OK && (strcmp(reply, "n") == 0 || strcmp(reply, "N") == 0)) {
+        if (result == INPUT_OK && (strcmp(reply, "n") == 0 || strcmp(reply, "N") == 0)) {
             answer = ANSWER_DECLINE;
             break;
         }
@@ -369,7 +435,14 @@ static void cancel_to_sender(int fd, uint32_t transfer_id)
     /* Ctrl+C is already counted; the CANCEL itself must still be sent */
     net_set_cancel_base(NO_CANCEL);
     if (proto_send_cancel(fd, transfer_id) == 0)
-        net_drain_after_cancel(fd);
+        net_drain_before_close(fd);
+}
+
+/* Drain so unread chunks don't turn the close into a reset that drops the ERROR */
+static void error_to_sender(int fd, enum ErrorReason reason)
+{
+    if (proto_send_error(fd, reason) == 0)
+        net_drain_before_close(fd);
 }
 
 /* Save CHUNK messages until size bytes arrived.

@@ -60,7 +60,7 @@ int sender_send_file(struct Peer *target, bool paired, const char *path)
     }
 
     /* From here on Ctrl+C cancels the transfer instead of quitting the program */
-    util_cancel_enable(true);
+    util_cancel_begin();
     net_set_cancel_base(util_cancel_count());
 
     int result = -1;
@@ -70,7 +70,7 @@ int sender_send_file(struct Peer *target, bool paired, const char *path)
         close(fd);
     }
 
-    util_cancel_enable(false);
+    util_cancel_end();
     net_set_cancel_base(NO_CANCEL);
     fclose(file);
     return result;
@@ -97,7 +97,7 @@ static int connect_to_target(struct Peer *target, bool paired)
     printf("Searching for %s on the network again...\n", target->nickname);
     struct Peer found;
     if (discovery_rediscover(target, &found) < 0) {
-        fprintf(stderr, "%s did not answer. Make sure it is in receive mode.\n", target->nickname);
+        fprintf(stderr, "%s did not answer. Make sure DropOff is running on it.\n", target->nickname);
         return -1;
     }
 
@@ -236,7 +236,7 @@ static int cancel_transfer(int fd, uint32_t transfer_id)
     net_set_cancel_base(NO_CANCEL);
     net_set_timeout(TIMEOUT_IO_MS);
     if (proto_send_cancel(fd, transfer_id) == 0)
-        net_drain_after_cancel(fd);
+        net_drain_before_close(fd);
 
     printf("[%08" PRIx32 "] Transfer cancelled.\n", transfer_id);
     return -1;

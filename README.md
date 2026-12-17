@@ -102,17 +102,21 @@ Run on two machines on the same network:
 ./build/dropoff --name bob
 ```
 
-Everything is done from the menu:
+As soon as it starts, DropOff receives in the background: it answers discovery and accepts senders while you use the menu or send a file yourself. When a file arrives, it asks `Accept this file? (y/n)`. The next line you type answers that question, then the menu prompt comes back. If port 45455 is already taken (for example by a second DropOff on the same machine), it says so and can still send.
+
+Everything else is done from the menu:
 
 | Menu | What it does |
 |---|---|
-| `1` Send a file | Pick a paired device, `d` to discover nearby devices, or `m` (or `connect <ip> [port]`) to type an address. Then enter the file path. Press Ctrl+C to cancel. |
-| `2` Receive a file | Listen for senders and answer discovery. Each offer asks `y/n` (declined after 60 s). Press Ctrl+C to stop, or to cancel a running transfer. |
+| `1` Send a file | Pick a paired device, `d` to discover nearby devices, or `m` (or `connect <ip> [port]`) to type an address. Then enter the file path. Press Ctrl+C to cancel. Incoming files keep arriving meanwhile. |
+| `2` Wait for files | Stay on a waiting screen instead of the menu. Each offer asks `y/n` (declined after 60 s). Press Ctrl+C to go back to the menu, or to cancel a running transfer. |
 | `3` Discover devices | Broadcast DISCOVER and list the devices that answer. Enter a number to pair with one. |
 | `4` Paired devices | List the address book, `d` to discover and pair, `r` to remove a pairing. |
-| `0` Exit | |
+| `0` Exit | Stops receiving. Waits for incoming transfers that are still running. |
 
 `--name <nickname>` sets and saves this device's nickname. Without it, the saved name (or the hostname) is used.
+
+Ctrl+C cancels every transfer running on this device (sending and receiving). When nothing is running, it quits.
 
 Files are saved to `~/DropOff/` by default. Settings and the address book live in `~/.dropoff/`.
 
@@ -145,7 +149,8 @@ dropoff/
 | Framing | `proto.c/.h`, `net.c/.h` | M4 | Header pack/unpack, `send_all` / `recv_all` |
 | Integrity and pairing | `hash.c/.h`, `peers.c/.h` | M4 | SHA-256, address book on disk |
 | CLI and build | `main.c`, `cli.c/.h`, `Makefile` | M5 | Commands, integration, Makefile |
-| Tests and docs | `tests/`, `docs/` | M5 | Test plan, Wireshark, report, demo |
+| Keyboard input | `input.c/.h` | M3 | One reader thread for stdin, so the menu and incoming-file questions share the keyboard |
+| Tests and docs | `tests/`, `docs/` | M5 | Test plan, Wireshark, report, demo. `make test` runs `run_tests.sh` and `failure_tests.sh` (receiver failures, using `fake_sender.c`) |
 
 Task assignments and progress are in the **DropOff Task Tracker** spreadsheet. Task IDs look like `T07`.
 
