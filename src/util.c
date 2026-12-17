@@ -184,9 +184,28 @@ int util_free_path(const char *directory, const char *filename, char *path, size
 
     for (int copy = 0; copy <= MAX_FILE_COPIES; copy++) {
         char name[NAME_MAX + 1];
-        int length = copy == 0 ? snprintf(name, sizeof(name), "%s", filename)
-                               : snprintf(name, sizeof(name), "%.*s (%d)%s", stem, filename, copy,
-                                          extension);
+        int length;
+        if (copy == 0) {
+            length = snprintf(name, sizeof(name), "%s", filename);
+        } else {
+            // Reserve space for the copy number and keep the extension when it fits
+            char suffix[16];
+            int suffix_length = snprintf(suffix, sizeof(suffix), " (%d)", copy);
+            if (suffix_length < 0 || (size_t)suffix_length >= sizeof(suffix))
+                return -1;
+            const char* kept_extension = extension;
+            int kept_stem = stem;
+            int room = NAME_MAX - suffix_length - (int)strlen(kept_extension);
+            if (room < 1) {
+                kept_extension = "";
+                kept_stem = (int)strlen(filename);
+                room = NAME_MAX - suffix_length;
+            }
+            if (kept_stem > room)
+                kept_stem = room;
+            length = snprintf(name, sizeof(name), "%.*s%s%s", kept_stem, filename, suffix,
+                              kept_extension);
+        }
         if (length < 0 || (size_t)length >= sizeof(name))
             return -1;
         length = snprintf(path, capacity, "%s/%s", directory, name);
