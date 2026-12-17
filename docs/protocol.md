@@ -56,11 +56,11 @@ Nicknames use only `A–Z a–z 0–9 . _ -` so they can be printed and stored s
 | 0 | 1 | type = 6 |
 | 1 | 4 | `discovery_id` (u32, random per search) |
 
-The sender sends it from an ephemeral UDP port, with `SO_BROADCAST`, to:
+The sender sends it from UDP port 45454 (bound with `SO_REUSEADDR`, so it can share the port with its own responder), with `SO_BROADCAST`, to:
 
 1. `255.255.255.255:45454` (limited broadcast),
 2. the broadcast address of every IPv4 interface that is up (for example `192.168.1.255`), because the limited broadcast only leaves through the default route,
-3. `127.0.0.1:45454`, so a receiver on the same machine also answers (testing).
+3. `127.255.255.255:45454` (loopback broadcast), so a receiver on the same machine also answers, even when it shares the port.
 
 ### ANNOUNCE (24 + n bytes)
 
@@ -128,7 +128,7 @@ Example for `notes.txt` of 1200 bytes with transfer ID `0x1A2B3C4D`:
 01 1A 2B 3C 4D 6E 6F 74 65 73 2E 74 78 74 0A 31 32 30 30 0A
 ```
 
-The receiver keeps only the part after the last `/` and rejects `.`, `..` and empty names. It never overwrites an existing file: if the name is taken it saves as `name (1).ext`, `name (2).ext` and so on, up to `(999)`. A name starting with `.` (such as `.bashrc`) has no extension, so it becomes `.bashrc (1)`. The `transfer_id` appears in both devices' logs and is repeated in `CANCEL`.
+The receiver keeps only the part after the last `/` and rejects `.`, `..` and empty names. It never overwrites an existing file: if the name is taken it saves as `name (1).ext`, `name (2).ext` and so on, up to `(999)`. A name starting with `.` (such as `.bashrc`) has no extension, so it becomes `.bashrc (1)`. If a copy name would be longer than 255 bytes, the stem is shortened (the extension is kept when it fits). The `transfer_id` appears in both devices' logs and is repeated in `CANCEL`.
 
 ### ACCEPT, DECLINE, SUCCESS (1 byte each)
 
