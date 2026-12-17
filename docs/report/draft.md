@@ -123,7 +123,7 @@ Design choices worth explaining:
 
 | Suite | Checks | What it covers |
 |---|---|---|
-| `tests/run_tests.sh` | 46 | Transfers of empty, small and multi-chunk files; decline; duplicate names; discovery; pairing; rediscovery; folder and pattern sends; receiving at the menu; Ctrl+C |
+| `tests/run_tests.sh` | 48 | Transfers of empty, small and multi-chunk files; decline; duplicate names; discovery; pairing; rediscovery; folder and pattern sends; receiving at the menu; Ctrl+C |
 | `tests/failure_tests.sh` | 22 | A deliberately misbehaving sender (`tests/fake_sender.c`): early chunks, wrong hash, oversized chunk, cancel, dropped connection, stalled sender |
 
 Both suites pass on Arch Linux and on Debian 13; on Arch they also pass under AddressSanitizer with no reports. ThreadSanitizer found one race (on the Ctrl+C counter), which is fixed. Valgrind reports no leaks on either side; the only note is the keyboard thread's stack, listed as "possibly lost" because that thread is still waiting for input at exit.

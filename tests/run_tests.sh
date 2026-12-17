@@ -86,6 +86,8 @@ check "A6 discovery lists the receiver" log_has "$WORK/disc.log" "(1) rx \["
 check "A6 receiver is listed once" test "$(grep -c '(1) rx' "$WORK/disc.log")" = 1
 
 printf '3\n1\n0\n' | HOME="$TXH" "$BIN" --name pairer > "$WORK/pair.log" 2>&1
+check "P1 sender reports the pairing" log_has "$WORK/pair.log" "Paired with rx"
+check "P1 receiver is told who paired" wait_count "$RX_LOG" "Pairing request from pairer" 1
 check "M3 pairing saves peers.conf" log_has "$TXH/.dropoff/peers.conf" "^rx|"
 printf '4\n\n0\n' | HOME="$TXH" "$BIN" --name pairer > "$WORK/list.log" 2>&1
 check "M3 pairing survives a restart" log_has "$WORK/list.log" "(1) rx \["

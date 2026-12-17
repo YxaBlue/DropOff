@@ -48,9 +48,9 @@ Scope notes:
 - [ ] Add TLS encryption (optional)
 - [x] Test empty, small, and multi-chunk files, declined transfers, checksum mismatches,
   and incomplete transfers on localhost
-- [ ] Test cancelled transfers and remaining failure cases
-- [ ] Verify transfers between two Linux machines
-- [ ] Document the protocol and capture discovery and transfer traffic in Wireshark
+- [x] Test cancelled transfers and remaining failure cases
+- [x] Verify transfers between two Linux machines
+- [x] Capture discovery and transfer traffic in Wireshark (protocol is documented)
 
 ---
 
