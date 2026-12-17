@@ -68,7 +68,7 @@ Run `make test` (it runs `tests/run_tests.sh`). The script starts a receiver and
 | A2 | Empty (0-byte) file | Saved as an empty file |
 | A3 | 5 MiB random file (many chunks) | Saved, SHA-256 matches |
 | A4 | Receiver declines | Sender prints "declined", no file saved |
-| A5 | Same name sent twice | Second transfer fails with an ERROR, first copy is untouched (DropOff never overwrites) |
+| A5 | Same name sent twice | Second copy is saved as `small (1).txt`, first copy is untouched (DropOff never overwrites) |
 | A6 | Discovery on localhost | Sender's device list shows the receiver's nickname |
 
 ## 4. Manual test cases (two machines)
