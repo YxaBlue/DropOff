@@ -130,6 +130,8 @@ dropoff/
 ├── Makefile           build targets: all, debug, asan, test, clean
 ├── docs/
 │   ├── protocol.md    protocol spec: the single source of truth (M1)
+│   ├── test-plan.md   test cases and recorded results
+│   ├── demo-script.md step-by-step live demo, with fallbacks
 │   ├── captures/      Wireshark .pcapng files and annotated screenshots
 │   └── report/        report drafts, test results
 ├── include/           header files, one per module
