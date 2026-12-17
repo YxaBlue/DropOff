@@ -49,7 +49,7 @@ check "A4 declined file is not saved" no_file "$OUT/declined.bin"
 check "A4 sender reports decline" log_has "$WORK/tx.log" "declined"
 
 send_answer 5 y "$WORK/small.txt"
-check "A5 second copy with the same name fails" log_has "$WORK/tx.log" "receiver reported an error"
+check "A5 second copy is saved as 'small (1).txt'" same_file "$WORK/small.txt" "$OUT/small (1).txt"
 check "A5 first copy is untouched" same_file "$WORK/small.txt" "$OUT/small.txt"
 
 # A7: a 255-character name is the longest the protocol allows
