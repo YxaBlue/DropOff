@@ -53,11 +53,12 @@ void util_cancel_begin(void);
 void util_cancel_end(void);
 unsigned util_cancel_count(void);
 
-/* Progress of one transfer, printed as "X of Y bytes" */
+/* Progress of one transfer: "X of Y bytes (P%), speed, time left" */
 struct Progress {
     const char *label;
     uint32_t transfer_id;
     uint64_t total;
+    struct timespec started;
     struct timespec last_print;
     int last_percent;
     bool printed;
