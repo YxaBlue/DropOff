@@ -54,7 +54,8 @@ static void receive_transfer(int fd, const struct in_addr *sender);
 static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t size,
                             const char *path, const struct in_addr *sender, unsigned cancel_base);
 static int lock_prompt(long timeout_ms, unsigned cancel_base);
-static int receive_chunks(int fd, FILE *file, uint32_t transfer_id, uint64_t size);
+static int receive_chunks(int fd, FILE *file, const char *filename, uint32_t transfer_id,
+                          uint64_t size);
 static int verify_file(int fd, FILE *file, uint32_t transfer_id);
 static int active_get(void);
 static void active_change(int delta);
@@ -359,7 +360,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     }
 
     /* 0 = saved, REASON_* = tell the sender, -1 = the connection is gone or we cancelled */
-    int outcome = receive_chunks(fd, file, transfer_id, size);
+    int outcome = receive_chunks(fd, file, filename, transfer_id, size);
     if (outcome == 0)
         outcome = verify_file(fd, file, transfer_id);
 
@@ -473,10 +474,11 @@ static void error_to_sender(int fd, enum ErrorReason reason)
 
 /* Save CHUNK messages until size bytes arrived.
  * Returns 0, a REASON_* code to send to the sender, or -1 if nothing more can be sent. */
-static int receive_chunks(int fd, FILE *file, uint32_t transfer_id, uint64_t size)
+static int receive_chunks(int fd, FILE *file, const char *filename, uint32_t transfer_id,
+                          uint64_t size)
 {
     struct Progress progress;
-    util_progress_start(&progress, "Receiving", transfer_id, size);
+    util_progress_start(&progress, "Receiving", filename, transfer_id, size);
 
     unsigned char buffer[CHUNK_MAX_LEN];
     uint64_t received = 0;

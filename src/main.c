@@ -1,21 +1,25 @@
 #include "cli.h"
 #include "peers.h"
+#include "ui.h"
 #include "util.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static void print_usage(const char *program)
 {
-    printf("Usage: %s [--name <nickname>]\n\n", program);
+    printf("Usage: %s [--name <nickname>] [--plain]\n\n", program);
     printf("  --name <nickname>   Set this device's nickname (1 to %d letters, digits, '.', '_' or '-').\n"
            "                      It is saved in ~/.dropoff/self.conf.\n", MAX_NICKNAME_LEN);
+    printf("  --plain             Don't show the transfer panel at the bottom of the terminal.\n");
 }
 
 int main(int argc, char **argv)
 {
     const char *name = NULL;
+    bool plain = false;
 
     /* Line-buffer stdout even when piped (tests, tee) */
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -24,6 +28,11 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
             return EXIT_SUCCESS;
+        }
+
+        if (strcmp(argv[i], "--plain") == 0) {
+            plain = true;
+            continue;
         }
 
         /* Accept both "--name bob" and "--name=bob" */
@@ -51,5 +60,9 @@ int main(int argc, char **argv)
     if (peers_load_self(name, &self) < 0)
         return EXIT_FAILURE;
 
-    return cli_run(&self) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (!plain)
+        ui_start(self.nickname);
+    int result = cli_run(&self);
+    ui_stop();
+    return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

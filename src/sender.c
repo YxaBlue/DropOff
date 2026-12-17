@@ -181,7 +181,7 @@ static int run_transfer(FILE *file, int fd, const char *filename, uint64_t size,
     /* Send the file as CHUNK messages, checking for CANCEL or ERROR before each one */
     net_set_timeout(TIMEOUT_IO_MS);
     struct Progress progress;
-    util_progress_start(&progress, "Sending", transfer_id, size);
+    util_progress_start(&progress, "Sending", filename, transfer_id, size);
     unsigned char buffer[CHUNK_MAX_LEN];
     uint64_t sent = 0;
     while (sent < size) {

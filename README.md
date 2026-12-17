@@ -116,6 +116,8 @@ Everything else is done from the menu:
 
 `--name <nickname>` sets and saves this device's nickname. Without it, the saved name (or the hostname) is used.
 
+In a terminal, a panel at the bottom shows the device name and a progress bar for each running transfer (sending and receiving), while the menu and messages scroll above it. `--plain` turns the panel off. It is also off when the output is not a terminal or the window is smaller than 50×12.
+
 Ctrl+C cancels every transfer running on this device (sending and receiving). When nothing is running, it quits.
 
 Files are saved to `~/DropOff/` by default. If a name is taken, the new file is saved as `name (1).ext`. Settings and the address book live in `~/.dropoff/`.

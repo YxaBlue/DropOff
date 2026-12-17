@@ -1,5 +1,7 @@
 #include "util.h"
 
+#include "ui.h"
+
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -317,10 +319,11 @@ unsigned util_cancel_count(void)
     return atomic_load(&sigint_count);
 }
 
-void util_progress_start(struct Progress *progress, const char *label, uint32_t transfer_id,
-                         uint64_t total)
+void util_progress_start(struct Progress *progress, const char *label, const char *name,
+                         uint32_t transfer_id, uint64_t total)
 {
     progress->label = label;
+    progress->name = name;
     progress->transfer_id = transfer_id;
     progress->total = total;
     progress->last_percent = -1;
@@ -330,6 +333,7 @@ void util_progress_start(struct Progress *progress, const char *label, uint32_t 
     progress->last_print = progress->started;
     /* Make the very first update print immediately */
     progress->last_print.tv_sec -= 1;
+    progress->ui_row = ui_transfer_begin(label, name);
 }
 
 /* 1536 -> "1.5 KiB" */
@@ -380,6 +384,29 @@ void util_progress_update(struct Progress *progress, uint64_t done)
     bool finished = done >= progress->total;
     int percent = progress->total == 0 ? 100 : (int)(done * 100 / progress->total);
 
+    if (progress->ui_row >= 0 && !finished) {
+        if (util_elapsed_ms(&progress->last_print) < PROGRESS_INTERVAL_MS)
+            return;
+        char done_text[32];
+        char total_text[32];
+        char speed[96];
+        format_bytes((double)done, done_text, sizeof(done_text));
+        format_bytes((double)progress->total, total_text, sizeof(total_text));
+        format_speed(progress, done, false, speed, sizeof(speed));
+        char detail[192];
+        snprintf(detail, sizeof(detail), "%s of %s%s", done_text, total_text, speed);
+        ui_transfer_update(progress->ui_row, percent, detail);
+        clock_gettime(CLOCK_MONOTONIC, &progress->last_print);
+        return;
+    }
+    if (progress->ui_row >= 0) {
+        /* Finished: free the panel row and log one line, like redirected output */
+        ui_transfer_end(progress->ui_row);
+        progress->ui_row = -1;
+        progress->interactive = false;
+        progress->last_percent = -1;
+    }
+
     if (progress->interactive) {
         if (!finished && util_elapsed_ms(&progress->last_print) < PROGRESS_INTERVAL_MS)
             return;
@@ -413,6 +440,8 @@ void util_progress_update(struct Progress *progress, uint64_t done)
 
 void util_progress_abort(struct Progress *progress)
 {
+    ui_transfer_end(progress->ui_row);
+    progress->ui_row = -1;
     /* End the unfinished "\r" line so the next message starts on a new line */
     if (progress->interactive && progress->printed) {
         printf("\n");

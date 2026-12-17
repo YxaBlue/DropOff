@@ -5,6 +5,7 @@
 #include "peers.h"
 #include "receiver.h"
 #include "sender.h"
+#include "ui.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -66,6 +67,7 @@ int cli_run(const struct Peer *self)
 
 static void print_menu(void)
 {
+    ui_refresh();
     printf("DropOff v0.1.0\n\n");
     printf("What would you like to do?\n\n");
     printf("  (1) Send a file\n");
