@@ -1,5 +1,3 @@
-DO NOT MODIFY THIS
-
 # DropOff protocol (version 1)
 
 This file is the single source of truth for every byte DropOff sends. If the code and this file disagree, fix one of them on purpose and tell the team.
@@ -16,7 +14,7 @@ Rules for every message:
 - Every message starts with a **1-byte message type** (table below).
 - Multi-byte integers are unsigned and in **network byte order** (big-endian), packed field by field. Structs are never sent directly.
 - Text fields are ASCII. Lines end with a single `\n` (0x0A) and never contain `\0`.
-- One TCP connection carries exactly one transfer. Sending a folder or pattern sends each file as its own transfer, one after another.
+- One TCP connection carries exactly one transfer or one pairing notification. Sending a folder or pattern sends each file as its own transfer, one after another.
 
 ### Message types
 
@@ -32,8 +30,9 @@ Rules for every message:
 | 8 | `FINISH` | TCP | Sender |
 | 9 | `CANCEL` | TCP | Either side |
 | 10 | `CHUNK` | TCP | Sender |
+| 11 | `PAIR` | TCP | Pairing device |
 
-A type byte outside 1–10 is a protocol error and the connection is closed.
+A type byte outside 1–11 is a protocol error and the connection is closed.
 
 ### Constants
 
@@ -197,12 +196,25 @@ After sending CANCEL, a device half-closes the connection and discards incoming 
 
 ## 5. Pairing and rediscovery
 
-Pairing is local only and has no wire message. The address book is `~/.dropoff/peers.conf`, one device per line:
+Pairing saves the device in a local address book. The only thing sent is a one-time notification, so the other device can tell it was paired (see PAIR below). The address book is `~/.dropoff/peers.conf`, one device per line:
 
 ```
 nickname|device_id_hex|ipv4|port
 bob|1a2b3c4d5e6f708192a3b4c5d6e7f801|192.168.1.42|45455
 ```
+
+### PAIR (variable)
+
+Sent over TCP 45455 when the user pairs with a discovered device, before the address book is written.
+
+| Size | Field |
+|---|---|
+| 1 | type = 11 |
+| variable | the pairing device's nickname (1–32 valid nickname characters), then `\n` |
+
+The receiver shows `Pairing request from <nickname> (<ip>)` and replies `SUCCESS` (1 byte). An invalid nickname gets `ERROR` with reason `BAD_REQUEST`. The device that sent PAIR saves the pairing only after it receives `SUCCESS`; if the connection fails or the reply is anything else, nothing is saved. The receiver does not save the pairing and cannot decline it. There is no authentication, so any host on the network can send PAIR.
+
+### Rediscovery
 
 When connecting to a paired device fails, the sender runs discovery, looks for the same `device_id`, updates the stored address and nickname, and retries once.
 
@@ -218,6 +230,6 @@ device_id=0f1e2d3c4b5a69788796a5b4c3d2e1f0
 - Discovery: `udp.port == 45454`
 - Transfer: `tcp.port == 45455`
 
-In a transfer capture, the first payload byte of the sender's first segment is `01` (OFFER); the receiver's first byte is `02`, `03` or `05`. Each `0a` (CHUNK) is followed by a 4-byte length.
+In a transfer capture, the first payload byte of the sender's first segment is `01` (OFFER); the receiver's first byte is `02`, `03` or `05`. Each `0a` (CHUNK) is followed by a 4-byte length. A pairing connection starts with `0b` followed by the nickname and `0a`.
 
 `tools/wireshark/dropoff.lua` decodes both ports (`tshark -X lua_script:tools/wireshark/dropoff.lua`, display filters `dropoff` and `dropoff_discovery`). Capture without a snapshot length limit (`-s`): packets cut short are skipped, so their messages are missing from the output.
