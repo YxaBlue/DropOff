@@ -3,9 +3,11 @@
 #include "input.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -25,16 +27,44 @@ static int input_questions = 0;             /* Open questions; they get lines fi
 static unsigned input_questions_asked = 0;  /* Tells the menu to redraw its prompt */
 
 /* Byte by byte, so stdio buffers nothing */
-static enum SlotState read_stdin_line(char *buffer, size_t capacity)
+static enum SlotState read_stdin_line(char* buffer, size_t capacity, unsigned* generation)
 {
     size_t length = 0;
     bool too_long = false;
+    pthread_mutex_lock(&input_lock);
+    *generation = input_questions_asked;
+    pthread_mutex_unlock(&input_lock);
+
     while (true) {
+        // Wait without holding up prompts or other input consumers
+        struct pollfd waiting = { .fd = STDIN_FILENO, .events = POLLIN };
+        int ready = poll(&waiting, 1, -1);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            perror("Unable to wait for input");
+            return SLOT_END;
+        }
+
+        // Read and label each byte while a question cannot change ownership
+        pthread_mutex_lock(&input_lock);
+        if (poll(&waiting, 1, 0) <= 0) {
+            pthread_mutex_unlock(&input_lock);
+            continue;
+        }
+        if (*generation != input_questions_asked) {
+            length = 0;
+            too_long = false;
+            *generation = input_questions_asked;
+        }
         char character;
         ssize_t count = read(STDIN_FILENO, &character, 1);
+        int error = errno;
+        pthread_mutex_unlock(&input_lock);
         if (count < 0) {
-            if (errno == EINTR || errno == EAGAIN)
+            if (error == EINTR || error == EAGAIN)
                 continue;
+            errno = error;
             perror("Unable to read input");
             return SLOT_END;
         }
@@ -64,12 +94,22 @@ static void *read_input(void *argument)
     (void)argument;
     char buffer[PATH_BUF_LEN];
     while (true) {
-        enum SlotState state = read_stdin_line(buffer, sizeof(buffer));
+        unsigned generation;
+        enum SlotState state = read_stdin_line(buffer, sizeof(buffer), &generation);
 
         pthread_mutex_lock(&input_lock);
+        while (slot_state != SLOT_EMPTY && generation == input_questions_asked)
+            pthread_cond_wait(&input_changed, &input_lock);
+
+        // A buffered line from an earlier prompt cannot answer a new question
+        if (state != SLOT_END && generation != input_questions_asked) {
+            pthread_mutex_unlock(&input_lock);
+            continue;
+        }
         while (slot_state != SLOT_EMPTY)
             pthread_cond_wait(&input_changed, &input_lock);
-        memcpy(input_line, buffer, sizeof(input_line));
+        if (state != SLOT_END)
+            memcpy(input_line, buffer, sizeof(input_line));
         slot_state = state;
         pthread_cond_broadcast(&input_changed);
         pthread_mutex_unlock(&input_lock);
@@ -102,6 +142,20 @@ static void wait_for_input(long wait_ms)
     pthread_cond_timedwait(&input_changed, &input_lock, &deadline);
 }
 
+// Caller holds input_lock so the reader cannot retain queued typeahead
+static void discard_typeahead(void)
+{
+    if (isatty(STDIN_FILENO) && tcflush(STDIN_FILENO, TCIFLUSH) < 0)
+        perror("Unable to discard old input");
+
+    char buffer[PATH_BUF_LEN];
+    struct pollfd waiting = { .fd = STDIN_FILENO, .events = POLLIN };
+    while (poll(&waiting, 1, 0) > 0) {
+        if (read(STDIN_FILENO, buffer, sizeof(buffer)) <= 0)
+            break;
+    }
+}
+
 static int take_line(const char *prompt, char *line, size_t capacity, int timeout_ms,
                      unsigned cancel_base, bool question)
 {
@@ -114,6 +168,7 @@ static int take_line(const char *prompt, char *line, size_t capacity, int timeou
     if (question) {
         input_questions++;
         input_questions_asked++;
+        discard_typeahead();
         /* Drop type-ahead: it wasn't meant as an answer */
         if (slot_state == SLOT_LINE || slot_state == SLOT_TOO_LONG) {
             slot_state = SLOT_EMPTY;
