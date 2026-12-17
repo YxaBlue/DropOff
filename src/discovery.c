@@ -51,6 +51,25 @@ int discovery_find(struct Peer *peers, int capacity)
         return -1;
     }
 
+    // Share the discovery port with a local receiver during testing
+    if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable)) < 0) {
+        perror("Unable to share the discovery port");
+        close(sock);
+        return -1;
+    }
+
+    // Receive discovery replies on the same fixed port as discovery requests
+    struct sockaddr_in address = {
+        .sin_family = AF_INET,
+        .sin_port = htons(DISCOVERY_PORT),
+        .sin_addr.s_addr = htonl(INADDR_ANY)
+    };
+    if (bind(sock, (struct sockaddr *)&address, sizeof(address)) < 0) {
+        perror("Unable to bind the discovery search to port 45454");
+        close(sock);
+        return -1;
+    }
+
     /* A random ID lets the sender ignore replies to someone else's search */
     uint32_t discovery_id;
     if (util_random_bytes(&discovery_id, sizeof(discovery_id)) < 0) {
@@ -157,8 +176,8 @@ static int send_discover(int sock, uint32_t discovery_id)
     address.s_addr = htonl(INADDR_BROADCAST);
     sent += send_datagram(sock, message, sizeof(message), address) == 0;
 
-    /* The same machine, so a receiver on localhost also answers (testing) */
-    address.s_addr = htonl(INADDR_LOOPBACK);
+    // Broadcast on loopback so a local receiver also gets the search when sharing the port
+    address.s_addr = inet_addr("127.255.255.255");
     sent += send_datagram(sock, message, sizeof(message), address) == 0;
 
     /* The broadcast address of each interface that is up, such as 192.168.1.255 */
