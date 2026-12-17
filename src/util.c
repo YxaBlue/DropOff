@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,8 +17,8 @@
 #define PROGRESS_INTERVAL_MS 100    /* Redraw a terminal progress line at most this often */
 #define PROGRESS_STEP_PERCENT 10    /* Log a progress line every 10% when output is not a terminal */
 
-static volatile sig_atomic_t sigint_count = 0;
-static volatile sig_atomic_t cancel_enabled = 0;
+static atomic_uint sigint_count = 0;     /* Lock-free atomics are safe in a signal handler */
+static atomic_int cancel_users = 0;      /* Transfers and receive modes that want Ctrl+C */
 
 int util_copy_text(char *destination, size_t capacity, const char *source)
 {
@@ -218,15 +219,17 @@ int util_start_thread(void *(*function)(void *), void *argument, bool detached, 
 static void handle_sigint(int signal_number)
 {
     (void)signal_number;
+    int saved_errno = errno;
 
-    /* Outside a transfer or receive mode Ctrl+C keeps its normal meaning: quit */
-    if (!cancel_enabled) {
+    /* With no transfer and no receive mode running, Ctrl+C keeps its normal meaning: quit */
+    if (atomic_load(&cancel_users) == 0) {
         signal(SIGINT, SIG_DFL);
         raise(SIGINT);
-        return;
+    } else {
+        atomic_fetch_add(&sigint_count, 1);
     }
 
-    sigint_count++;
+    errno = saved_errno;
 }
 
 int util_install_signals(void)
@@ -250,67 +253,58 @@ int util_install_signals(void)
     return 0;
 }
 
-void util_cancel_enable(bool enabled)
+void util_cancel_begin(void)
 {
-    cancel_enabled = enabled ? 1 : 0;
+    atomic_fetch_add(&cancel_users, 1);
+}
+
+void util_cancel_end(void)
+{
+    atomic_fetch_sub(&cancel_users, 1);
 }
 
 unsigned util_cancel_count(void)
 {
-    return (unsigned)sigint_count;
+    return atomic_load(&sigint_count);
 }
 
-int util_read_line(const char *prompt, char *line, size_t capacity, int timeout_ms,
-                   unsigned cancel_base)
+/* Keyboard input. One thread reads stdin and hands each line to exactly one caller, because
+ * the menu and the questions about incoming files read the same keyboard at the same time.
+ * A question (util_read_answer) gets the next line before the menu does. */
+
+enum InputState {
+    INPUT_EMPTY,            /* No line is waiting */
+    INPUT_LINE,             /* input_line holds a line nobody has taken yet */
+    INPUT_TOO_LONG,         /* A line did not fit and was discarded */
+    INPUT_END               /* End of input; stays set */
+};
+
+static pthread_once_t input_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t input_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t input_changed = PTHREAD_COND_INITIALIZER;
+static char input_line[PATH_BUF_LEN];
+static enum InputState input_state = INPUT_EMPTY;
+static int input_questions = 0;             /* Questions waiting for an answer right now */
+static unsigned input_questions_asked = 0;  /* Lets the menu notice it should show its prompt again */
+
+/* Read one line from stdin byte by byte, so nothing is left behind in a stdio buffer */
+static enum InputState read_stdin_line(char *buffer, size_t capacity)
 {
-    if (prompt != NULL) {
-        printf("%s", prompt);
-        fflush(stdout);
-    }
-
-    struct timespec start;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-
-    /* Read byte by byte with read(), so poll() never misses data hidden in a stdio buffer */
     size_t length = 0;
     bool too_long = false;
     while (true) {
-        if (cancel_base != NO_CANCEL && util_cancel_count() != cancel_base)
-            return UTIL_INTERRUPTED;
-
-        int wait_ms = -1;
-        if (timeout_ms >= 0) {
-            long remaining = timeout_ms - util_elapsed_ms(&start);
-            if (remaining <= 0)
-                return UTIL_TIMEOUT;
-            wait_ms = remaining < 200 ? (int)remaining : 200;
-        } else if (cancel_base != NO_CANCEL) {
-            wait_ms = 200;
-        }
-
-        struct pollfd waiting = { .fd = STDIN_FILENO, .events = POLLIN };
-        int ready = poll(&waiting, 1, wait_ms);
-        if (ready < 0) {
-            if (errno == EINTR)
-                continue;
-            perror("Unable to wait for input");
-            return UTIL_EOF;
-        }
-        if (ready == 0)
-            continue;
-
         char character;
         ssize_t count = read(STDIN_FILENO, &character, 1);
         if (count < 0) {
             if (errno == EINTR || errno == EAGAIN)
                 continue;
             perror("Unable to read input");
-            return UTIL_EOF;
+            return INPUT_END;
         }
         if (count == 0) {
             /* End of input: a last line without a newline still counts */
             if (length == 0 && !too_long)
-                return UTIL_EOF;
+                return INPUT_END;
             break;
         }
 
@@ -319,13 +313,152 @@ int util_read_line(const char *prompt, char *line, size_t capacity, int timeout_
 
         /* Keep reading an oversized line so its tail is not taken as the next answer */
         if (length + 1 < capacity)
-            line[length++] = character;
+            buffer[length++] = character;
         else
             too_long = true;
     }
 
-    line[length] = '\0';
-    return too_long ? UTIL_TOO_LONG : UTIL_OK;
+    buffer[length] = '\0';
+    return too_long ? INPUT_TOO_LONG : INPUT_LINE;
+}
+
+static void *read_input(void *argument)
+{
+    (void)argument;
+    char buffer[PATH_BUF_LEN];
+    while (true) {
+        enum InputState state = read_stdin_line(buffer, sizeof(buffer));
+
+        pthread_mutex_lock(&input_lock);
+        while (input_state != INPUT_EMPTY)
+            pthread_cond_wait(&input_changed, &input_lock);
+        memcpy(input_line, buffer, sizeof(input_line));
+        input_state = state;
+        pthread_cond_broadcast(&input_changed);
+        pthread_mutex_unlock(&input_lock);
+
+        if (state == INPUT_END)
+            return NULL;
+    }
+}
+
+static void start_input_reader(void)
+{
+    if (util_start_thread(read_input, NULL, true, NULL) < 0) {
+        pthread_mutex_lock(&input_lock);
+        input_state = INPUT_END;
+        pthread_mutex_unlock(&input_lock);
+    }
+}
+
+/* Wait on input_changed for at most wait_ms (called with input_lock held) */
+static void wait_for_input(long wait_ms)
+{
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += wait_ms / 1000;
+    deadline.tv_nsec += (wait_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    pthread_cond_timedwait(&input_changed, &input_lock, &deadline);
+}
+
+static int take_line(const char *prompt, char *line, size_t capacity, int timeout_ms,
+                     unsigned cancel_base, bool question)
+{
+    pthread_once(&input_once, start_input_reader);
+
+    if (prompt != NULL) {
+        printf("%s", prompt);
+        fflush(stdout);
+    }
+
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
+    pthread_mutex_lock(&input_lock);
+    if (question) {
+        input_questions++;
+        input_questions_asked++;
+        /* Text typed before the question was shown is not an answer to it */
+        if (input_state == INPUT_LINE || input_state == INPUT_TOO_LONG) {
+            input_state = INPUT_EMPTY;
+            pthread_cond_broadcast(&input_changed);
+        }
+    }
+    unsigned questions_seen = input_questions_asked;
+
+    int result;
+    while (true) {
+        if (cancel_base != NO_CANCEL && util_cancel_count() != cancel_base) {
+            result = UTIL_INTERRUPTED;
+            break;
+        }
+
+        long wait_ms = 200;
+        if (timeout_ms >= 0) {
+            long remaining = timeout_ms - util_elapsed_ms(&start);
+            if (remaining <= 0) {
+                result = UTIL_TIMEOUT;
+                break;
+            }
+            if (remaining < wait_ms)
+                wait_ms = remaining;
+        }
+
+        if (input_state == INPUT_END) {
+            result = UTIL_EOF;
+            break;
+        }
+
+        /* While a question is open, the menu leaves the next line to it */
+        bool waiting_line = input_state == INPUT_LINE || input_state == INPUT_TOO_LONG;
+        if (waiting_line && (question || input_questions == 0)) {
+            size_t length = strlen(input_line);
+            if (input_state == INPUT_TOO_LONG || length >= capacity) {
+                line[0] = '\0';
+                result = UTIL_TOO_LONG;
+            } else {
+                memcpy(line, input_line, length + 1);
+                result = UTIL_OK;
+            }
+            input_state = INPUT_EMPTY;
+            pthread_cond_broadcast(&input_changed);
+            break;
+        }
+
+        /* A question about an incoming file came and went: show this prompt again */
+        if (!question && input_questions == 0 && questions_seen != input_questions_asked) {
+            questions_seen = input_questions_asked;
+            if (prompt != NULL) {
+                printf("%s", prompt);
+                fflush(stdout);
+            }
+        }
+
+        wait_for_input(wait_ms);
+    }
+
+    if (question) {
+        input_questions--;
+        pthread_cond_broadcast(&input_changed);
+    }
+    pthread_mutex_unlock(&input_lock);
+    return result;
+}
+
+int util_read_line(const char *prompt, char *line, size_t capacity, int timeout_ms,
+                   unsigned cancel_base)
+{
+    return take_line(prompt, line, capacity, timeout_ms, cancel_base, false);
+}
+
+int util_read_answer(const char *prompt, char *line, size_t capacity, int timeout_ms,
+                     unsigned cancel_base)
+{
+    return take_line(prompt, line, capacity, timeout_ms, cancel_base, true);
 }
 
 void util_progress_start(struct Progress *progress, const char *label, uint32_t transfer_id,
