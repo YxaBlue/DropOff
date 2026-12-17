@@ -10,7 +10,7 @@ Do this on **every** laptop:
 
 ```bash
 git pull && make                       # builds build/dropoff
-make test                              # expect "46 passed" and "22 passed"
+make test                              # expect "48 passed" and "22 passed"
 mv ~/DropOff ~/DropOff-before-demo 2>/dev/null   # start with an empty download folder
 rm -f ~/.dropoff/peers.conf            # forget old pairings (keeps the device ID)
 sudo ufw allow 45454/udp && sudo ufw allow 45455/tcp   # only if ufw is active
