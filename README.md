@@ -149,7 +149,8 @@ dropoff/
 | Framing | `proto.c/.h`, `net.c/.h` | M4 | Header pack/unpack, `send_all` / `recv_all` |
 | Integrity and pairing | `hash.c/.h`, `peers.c/.h` | M4 | SHA-256, address book on disk |
 | CLI and build | `main.c`, `cli.c/.h`, `Makefile` | M5 | Commands, integration, Makefile |
-| Tests and docs | `tests/`, `docs/` | M5 | Test plan, Wireshark, report, demo |
+| Keyboard input | `input.c/.h` | M3 | One reader thread for stdin, so the menu and incoming-file questions share the keyboard |
+| Tests and docs | `tests/`, `docs/` | M5 | Test plan, Wireshark, report, demo. `make test` runs `run_tests.sh` and `failure_tests.sh` (receiver failures, using `fake_sender.c`) |
 
 Task assignments and progress are in the **DropOff Task Tracker** spreadsheet. Task IDs look like `T07`.
 

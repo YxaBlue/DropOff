@@ -236,7 +236,7 @@ static int cancel_transfer(int fd, uint32_t transfer_id)
     net_set_cancel_base(NO_CANCEL);
     net_set_timeout(TIMEOUT_IO_MS);
     if (proto_send_cancel(fd, transfer_id) == 0)
-        net_drain_after_cancel(fd);
+        net_drain_before_close(fd);
 
     printf("[%08" PRIx32 "] Transfer cancelled.\n", transfer_id);
     return -1;
