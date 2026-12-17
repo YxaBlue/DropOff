@@ -53,15 +53,24 @@ long util_elapsed_ms(const struct timespec *start);
 /* Start a detached thread with SIGINT blocked so Ctrl+C always reaches the main thread */
 int util_start_thread(void *(*function)(void *), void *argument, bool detached, void *thread_out);
 
-/* Read one line from stdin without stdio buffering, so waiting with poll() is reliable.
+/* Read one line typed by the user. A background thread owns stdin and gives each line to
+ * one caller, so several threads can wait for input safely.
  * timeout_ms < 0 waits forever. cancel_base is compared with util_cancel_count(). */
 int util_read_line(const char *prompt, char *line, size_t capacity, int timeout_ms,
                    unsigned cancel_base);
 
-/* Ctrl+C handling. While cancel is enabled, SIGINT only counts; otherwise it ends the program.
+/* Like util_read_line, for a question about an incoming file. It gets the next line before
+ * any util_read_line call (the menu), and ignores text typed before it was asked. */
+int util_read_answer(const char *prompt, char *line, size_t capacity, int timeout_ms,
+                     unsigned cancel_base);
+
+/* Ctrl+C handling. Between util_cancel_begin and util_cancel_end (a transfer or receive mode;
+ * calls may overlap from several threads) SIGINT only counts, so it cancels every running
+ * transfer. When nothing is running it ends the program.
  * Code that wants to react remembers util_cancel_count() and compares it later. */
 int util_install_signals(void);
-void util_cancel_enable(bool enabled);
+void util_cancel_begin(void);
+void util_cancel_end(void);
 unsigned util_cancel_count(void);
 
 /* Progress of one transfer, printed as "X of Y bytes" */

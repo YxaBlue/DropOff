@@ -29,6 +29,13 @@ static int send_datagram(int sock, const unsigned char *message, size_t length,
 static int add_peer(struct Peer *peers, int count, int capacity, const struct Peer *found);
 static void *respond_to_discover(void *unused);
 
+/* This device answers its own DISCOVER too (it always receives); leave it out of the list */
+static bool is_self(const struct Peer *found)
+{
+    return responder_running &&
+           memcmp(found->device_id, responder_self.device_id, DEVICE_ID_LEN) == 0;
+}
+
 int discovery_find(struct Peer *peers, int capacity)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
@@ -93,7 +100,8 @@ int discovery_find(struct Peer *peers, int capacity)
         }
 
         struct Peer found;
-        if (proto_parse_announce(datagram, (size_t)length, discovery_id, &found) == 0) {
+        if (proto_parse_announce(datagram, (size_t)length, discovery_id, &found) == 0 &&
+            !is_self(&found)) {
             /* The reply's source address is the one the sender can actually reach */
             found.address = source.sin_addr;
             count = add_peer(peers, count, capacity, &found);

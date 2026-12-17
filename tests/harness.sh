@@ -38,7 +38,8 @@ wait_count() {
     return 1
 }
 
-# start_receiver  starts the receive mode in the background with its own HOME
+# start_receiver [idle]  starts DropOff in the background with its own HOME and opens
+# receive mode (menu 2); with "idle" it stays at the menu and receives in the background
 start_receiver() {
     RX_HOME="$WORK/rx_home"
     RX_LOG="$WORK/rx.log"
@@ -49,8 +50,12 @@ start_receiver() {
     HOME="$RX_HOME" "$BIN" --name rx < "$RX_IN" > "$RX_LOG" 2>&1 &
     RX_PID=$!
     exec 7> "$RX_IN"
-    echo 2 >&7
-    wait_count "$RX_LOG" "Listening on port" 1
+    if [ "$1" = idle ]; then
+        wait_count "$RX_LOG" "Receiving files in the background" 1
+    else
+        echo 2 >&7
+        wait_count "$RX_LOG" "Listening on port" 1
+    fi
 }
 
 # answer N TEXT  types TEXT at the receiver once it shows its Nth prompt
@@ -61,7 +66,7 @@ answer() {
 # stop_receiver  presses Ctrl+C in the receiver, then exits its menu
 stop_receiver() {
     kill -INT "$RX_PID" 2>/dev/null
-    wait_count "$RX_LOG" "Stopped receiving" 1
+    wait_count "$RX_LOG" "Stopped waiting" 1
     echo 0 >&7
     exec 7>&-
     wait "$RX_PID" 2>/dev/null

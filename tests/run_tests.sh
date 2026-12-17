@@ -142,8 +142,37 @@ stop_receiver
 
 echo
 echo "Receiver stops and refuses"
-check "R1 Ctrl+C stops receive mode" log_has "$RX_LOG" "Stopped receiving"
+check "R1 Ctrl+C stops receive mode" log_has "$RX_LOG" "Stopped waiting"
 check "R2 no partial files are left" test -z "$(ls "$OUT" | grep -v -e '\.txt$' -e '\.bin$')"
+
+echo
+echo "Receiving in the background"
+start_receiver idle
+OUT="$RX_HOME/DropOff"
+
+# B1: files arrive while the user is at the menu, not in receive mode
+cp "$WORK/second.bin" "$WORK/idle.bin"
+send_answer 1 y "$WORK/idle.bin"
+check "B1 file received while at the menu" same_file "$WORK/idle.bin" "$OUT/idle.bin"
+
+# B2: one device sends to its own listener, so it listens and sends at the same time;
+# the answer typed during the send goes to the incoming file's question
+cp "$WORK/second.bin" "$WORK/self.bin"
+printf '1\nm\n127.0.0.1\n%s\n' "$WORK/self.bin" >&7
+answer 2 y
+check "B2 send and receive at once: sender verified" wait_count "$RX_LOG" "verified by the receiver" 1
+check "B2 send and receive at once: file received" same_file "$WORK/self.bin" "$OUT/self.bin"
+
+# B3: the device answers its own discovery but does not list itself
+echo 3 >&7
+check "B3 discovery leaves this device out" wait_count "$RX_LOG" "No devices found" 1
+
+# B4: with no transfer running, Ctrl+C at the menu still quits
+kill -INT "$RX_PID"
+for _ in $(seq 1 50); do kill -0 "$RX_PID" 2>/dev/null || break; sleep 0.1; done
+check "B4 Ctrl+C at the menu quits" test ! -e "/proc/$RX_PID"
+exec 7>&-
+RX_PID=""
 
 echo
 echo "Command line"

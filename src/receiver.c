@@ -6,6 +6,7 @@
 #include <inttypes.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,7 @@
 #include <unistd.h>
 
 #define LISTEN_BACKLOG 16
-#define ACCEPT_POLL_MS 200      /* How often the accept loop looks for Ctrl+C */
+#define WAIT_POLL_MS 200        /* How often the background loops check whether to stop */
 
 /* One connection handed from the accept loop to its thread */
 struct Connection {
@@ -32,6 +33,12 @@ enum Answer {
 
 static char receive_dir[PATH_BUF_LEN];
 
+/* The background listener started by receiver_start */
+static int listener = -1;
+static pthread_t accept_thread;
+static atomic_bool accept_stop_requested;
+static bool running = false;
+
 /* Only one offer is shown to the user at a time, since they all read the same keyboard */
 static pthread_mutex_t prompt_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -40,6 +47,7 @@ static pthread_mutex_t active_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t active_idle = PTHREAD_COND_INITIALIZER;
 static int active_count = 0;
 
+static void *accept_senders(void *argument);
 static void *handle_connection(void *argument);
 static void receive_transfer(int fd, const struct in_addr *sender);
 static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t size,
@@ -52,22 +60,24 @@ static void active_change(int delta);
 static void cancel_to_sender(int fd, uint32_t transfer_id);
 static void error_to_sender(int fd, enum ErrorReason reason);
 
-int receiver_run(const struct Peer *self)
+int receiver_start(const struct Peer *self)
 {
+    if (running)
+        return 0;
     if (util_receive_dir(receive_dir, sizeof(receive_dir)) < 0)
         return -1;
 
-    int listener = socket(AF_INET, SOCK_STREAM, 0);
-    if (listener < 0) {
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) {
         perror("Unable to create socket");
         return -1;
     }
 
     /* Allow the port to be reused right after a previous run ended */
     int reuse = 1;
-    if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+    if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
         perror("Unable to reuse port");
-        close(listener);
+        close(sock);
         return -1;
     }
 
@@ -76,22 +86,72 @@ int receiver_run(const struct Peer *self)
         .sin_port = htons(DROPOFF_PORT),
         .sin_addr.s_addr = htonl(INADDR_ANY)
     };
-    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(listener, LISTEN_BACKLOG) < 0) {
-        perror("Unable to listen to port");
-        close(listener);
+    if (bind(sock, (struct sockaddr *)&address, sizeof(address)) < 0 ||
+        listen(sock, LISTEN_BACKLOG) < 0) {
+        if (errno == EADDRINUSE)
+            fprintf(stderr, "Port %d is in use (is DropOff already running?), so this device "
+                    "can send files but not receive them.\n", DROPOFF_PORT);
+        else
+            perror("Unable to listen to port");
+        close(sock);
         return -1;
     }
 
-    /* Answer discovery requests while waiting, so senders can find this device */
+    listener = sock;
+    atomic_store(&accept_stop_requested, false);
+    if (util_start_thread(accept_senders, NULL, false, &accept_thread) < 0) {
+        close(listener);
+        listener = -1;
+        return -1;
+    }
+    running = true;
+
+    /* Answer discovery requests too, so senders can find this device */
     if (discovery_responder_start(self) < 0)
         fprintf(stderr, "Senders will not discover this device; they can still connect by IP.\n");
 
+    printf("Receiving files in the background as \"%s\" on port %d. Files are saved to %s.\n",
+           self->nickname, DROPOFF_PORT, receive_dir);
+    return 0;
+}
+
+void receiver_stop(void)
+{
+    if (!running)
+        return;
+
+    atomic_store(&accept_stop_requested, true);
+    pthread_join(accept_thread, NULL);
+    close(listener);
+    listener = -1;
+    discovery_responder_stop();
+
+    /* Let transfers that are still running finish; Ctrl+C cancels them */
+    int active = active_get();
+    if (active > 0) {
+        printf("Waiting for %d incoming transfer%s to finish. Press Ctrl+C to cancel.\n", active,
+               active == 1 ? "" : "s");
+        util_cancel_begin();
+        pthread_mutex_lock(&active_lock);
+        while (active_count > 0)
+            pthread_cond_wait(&active_idle, &active_lock);
+        pthread_mutex_unlock(&active_lock);
+        util_cancel_end();
+    }
+    running = false;
+}
+
+int receiver_wait(const struct Peer *self)
+{
+    if (receiver_start(self) < 0)
+        return -1;
+
     printf("Listening on port %d as \"%s\". Files are saved to %s.\n"
-           "Press Ctrl+C to stop receiving.\n", DROPOFF_PORT, self->nickname, receive_dir);
+           "Press Ctrl+C to go back to the menu.\n", DROPOFF_PORT, self->nickname,
+           receive_dir);
     fflush(stdout);
 
-    util_cancel_enable(true);
+    util_cancel_begin();
     unsigned cancel_base = util_cancel_count();
     while (true) {
         /* Ctrl+C: cancel running transfers (their threads see it too), or stop if none run */
@@ -101,8 +161,22 @@ int receiver_run(const struct Peer *self)
             cancel_base = util_cancel_count();
         }
 
+        struct timespec pause = { .tv_sec = 0, .tv_nsec = WAIT_POLL_MS * 1000 * 1000 };
+        nanosleep(&pause, NULL);
+    }
+    util_cancel_end();
+
+    printf("Stopped waiting. Files are still received in the background.\n");
+    return 0;
+}
+
+/* Background thread: accept senders and handle each connection in its own thread */
+static void *accept_senders(void *argument)
+{
+    (void)argument;
+    while (!atomic_load(&accept_stop_requested)) {
         struct pollfd waiting = { .fd = listener, .events = POLLIN };
-        int ready = poll(&waiting, 1, ACCEPT_POLL_MS);
+        int ready = poll(&waiting, 1, WAIT_POLL_MS);
         if (ready < 0) {
             if (errno != EINTR)
                 perror("Unable to wait for senders");
@@ -129,26 +203,19 @@ int receiver_run(const struct Peer *self)
         connection->fd = fd;
         connection->sender = source.sin_addr;
 
-        /* Count it before the thread starts so Ctrl+C cannot miss it */
+        /* Count it before the thread starts so Ctrl+C and receiver_stop cannot miss it.
+         * While a transfer runs, Ctrl+C cancels it instead of quitting the program. */
         active_change(1);
+        util_cancel_begin();
         if (util_start_thread(handle_connection, connection, true, NULL) < 0) {
+            util_cancel_end();
             active_change(-1);
             close(fd);
             free(connection);
         }
     }
 
-    /* Wait for the transfers that were cancelled to finish cleaning up */
-    pthread_mutex_lock(&active_lock);
-    while (active_count > 0)
-        pthread_cond_wait(&active_idle, &active_lock);
-    pthread_mutex_unlock(&active_lock);
-
-    discovery_responder_stop();
-    close(listener);
-    util_cancel_enable(false);
-    printf("Stopped receiving.\n");
-    return 0;
+    return NULL;
 }
 
 static int active_get(void)
@@ -179,6 +246,7 @@ static void *handle_connection(void *argument)
 
     receive_transfer(connection.fd, &connection.sender);
     close(connection.fd);
+    util_cancel_end();
     active_change(-1);
     return NULL;
 }
@@ -334,7 +402,7 @@ static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t
             break;
 
         char reply[16];
-        int result = util_read_line("Accept this file? (y/n): ", reply, sizeof(reply),
+        int result = util_read_answer("Accept this file? (y/n): ", reply, sizeof(reply),
                                     (int)remaining, cancel_base);
         if (result == UTIL_INTERRUPTED) {
             answer = ANSWER_CANCELLED;
