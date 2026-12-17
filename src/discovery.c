@@ -29,7 +29,7 @@ static int send_datagram(int sock, const unsigned char *message, size_t length,
 static int add_peer(struct Peer *peers, int count, int capacity, const struct Peer *found);
 static void *respond_to_discover(void *unused);
 
-/* This device answers its own DISCOVER too (it always receives); leave it out of the list */
+/* Every device answers its own DISCOVER; leave it out */
 static bool is_self(const struct Peer *found)
 {
     return responder_running &&

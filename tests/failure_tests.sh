@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Receiver failure tests for DropOff (T28, T29; docs/test-plan.md M10, M12, M13, M15).
-# Starts a real receiver on this machine, then uses build/fake_sender to break the protocol
-# on purpose: disk full, hash mismatch, connection loss, a stalled sender, a sender cancel,
-# invalid messages and unsafe filenames. Takes about 20 s because of the 15 s I/O timeout.
-# Run through "make test".
+# Receiver failure tests (T28, T29), driven by build/fake_sender. Run via "make test".
+# Takes about 20 s because of the 15 s I/O timeout.
 
 source "$(dirname "$0")/harness.sh"
 
@@ -14,12 +11,12 @@ if [ ! -x "$FAKE" ]; then
 fi
 PROMPTS=0
 
-# fake ARGS...  runs the fake sender; its replies go to $WORK/fake.log
+# fake ARGS...  replies go to $WORK/fake.log
 fake() {
     "$FAKE" "$@" > "$WORK/fake.log" 2>&1
 }
 
-# fake_accepted ARGS...  runs the fake sender and accepts its offer at the receiver's prompt
+# fake_accepted ARGS...  like fake, and accepts the offer
 fake_accepted() {
     PROMPTS=$((PROMPTS + 1))
     answer "$PROMPTS" y &
@@ -28,7 +25,7 @@ fake_accepted() {
     wait "$helper"
 }
 
-# Wait for the receiver thread to finish deleting a file after the sender is done
+# gone FILE  waits for the receiver to delete FILE
 gone() {
     for _ in $(seq 1 50); do
         [ ! -e "$1" ] && return 0
@@ -91,7 +88,7 @@ check "F10 a normal transfer still succeeds" same_file "$WORK/after.txt" "$OUT/a
 check "F10 no partial files are left" test "$(ls "$OUT" | tr '\n' ' ')" = "after.txt escape.txt "
 
 stop_receiver
-# With "make asan" the receiver prints memory errors and leaks to its log
+# Catches memory errors under "make asan"
 check "F11 no sanitizer reports" test "$(grep -c "Sanitizer" "$RX_LOG")" = 0
 
 finish

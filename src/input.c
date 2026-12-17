@@ -1,6 +1,4 @@
-/* Keyboard input. One thread reads stdin and hands each line to exactly one caller, because
- * the menu and the questions about incoming files read the same keyboard at the same time.
- * A question (input_read_answer) gets the next line before the menu does. */
+/* One thread owns stdin; incoming-file questions get the next line before the menu. */
 
 #include "input.h"
 
@@ -12,10 +10,10 @@
 #include <unistd.h>
 
 enum SlotState {
-    SLOT_EMPTY,            /* No line is waiting */
-    SLOT_LINE,             /* input_line holds a line nobody has taken yet */
-    SLOT_TOO_LONG,         /* A line did not fit and was discarded */
-    SLOT_END               /* End of input; stays set */
+    SLOT_EMPTY,
+    SLOT_LINE,
+    SLOT_TOO_LONG,
+    SLOT_END                /* Sticky */
 };
 
 static pthread_once_t input_once = PTHREAD_ONCE_INIT;
@@ -23,10 +21,10 @@ static pthread_mutex_t input_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t input_changed = PTHREAD_COND_INITIALIZER;
 static char input_line[PATH_BUF_LEN];
 static enum SlotState slot_state = SLOT_EMPTY;
-static int input_questions = 0;             /* Questions waiting for an answer right now */
-static unsigned input_questions_asked = 0;  /* Lets the menu notice it should show its prompt again */
+static int input_questions = 0;             /* Open questions; they get lines first */
+static unsigned input_questions_asked = 0;  /* Tells the menu to redraw its prompt */
 
-/* Read one line from stdin byte by byte, so nothing is left behind in a stdio buffer */
+/* Byte by byte, so stdio buffers nothing */
 static enum SlotState read_stdin_line(char *buffer, size_t capacity)
 {
     size_t length = 0;
@@ -90,7 +88,7 @@ static void start_input_reader(void)
     }
 }
 
-/* Wait on input_changed for at most wait_ms (called with input_lock held) */
+/* Caller holds input_lock */
 static void wait_for_input(long wait_ms)
 {
     struct timespec deadline;
@@ -121,7 +119,7 @@ static int take_line(const char *prompt, char *line, size_t capacity, int timeou
     if (question) {
         input_questions++;
         input_questions_asked++;
-        /* Text typed before the question was shown is not an answer to it */
+        /* Drop type-ahead: it wasn't meant as an answer */
         if (slot_state == SLOT_LINE || slot_state == SLOT_TOO_LONG) {
             slot_state = SLOT_EMPTY;
             pthread_cond_broadcast(&input_changed);
@@ -152,7 +150,6 @@ static int take_line(const char *prompt, char *line, size_t capacity, int timeou
             break;
         }
 
-        /* While a question is open, the menu leaves the next line to it */
         bool waiting_line = slot_state == SLOT_LINE || slot_state == SLOT_TOO_LONG;
         if (waiting_line && (question || input_questions == 0)) {
             size_t length = strlen(input_line);
@@ -168,7 +165,7 @@ static int take_line(const char *prompt, char *line, size_t capacity, int timeou
             break;
         }
 
-        /* A question about an incoming file came and went: show this prompt again */
+        /* Redraw after a question */
         if (!question && input_questions == 0 && questions_seen != input_questions_asked) {
             questions_seen = input_questions_asked;
             if (prompt != NULL) {

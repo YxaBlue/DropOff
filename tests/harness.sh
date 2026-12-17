@@ -1,5 +1,4 @@
-# Shared helpers for the localhost test scripts. Source it from a script in tests/.
-# Starts a DropOff receiver with its own temporary HOME and checks its output.
+# Shared helpers for the localhost test scripts.
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 BIN="$PWD/build/dropoff"
@@ -38,8 +37,7 @@ wait_count() {
     return 1
 }
 
-# start_receiver [idle]  starts DropOff in the background with its own HOME and opens
-# receive mode (menu 2); with "idle" it stays at the menu and receives in the background
+# start_receiver [idle]  starts DropOff in menu 2, or at the menu with "idle"
 start_receiver() {
     RX_HOME="$WORK/rx_home"
     RX_LOG="$WORK/rx.log"
@@ -77,7 +75,7 @@ same_file() { cmp -s "$1" "$2"; }
 no_file() { [ ! -e "$1" ]; }
 log_has() { grep -q -- "$2" "$1"; }
 
-# finish  prints the totals; the script's exit status is 0 only if nothing failed
+# finish  prints totals; fails if any check failed
 finish() {
     echo
     echo "$PASSED passed, $FAILED failed"

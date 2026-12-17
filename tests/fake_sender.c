@@ -1,9 +1,6 @@
-/* A sender that breaks the DropOff protocol on purpose, for tests/failure_tests.sh.
- *
- * It writes every message byte by byte from docs/protocol.md instead of using src/proto.c,
- * so the tests also check the wire format. It connects to 127.0.0.1:45455 and prints each
- * message the receiver sends back as one line: "reply ACCEPT", "reply ERROR 2",
- * "reply CLOSED", and so on.
+/* Sender that breaks the protocol on purpose, for tests/failure_tests.sh. Messages are packed
+ * by hand from docs/protocol.md (not src/proto.c), so the wire format is checked too. Each
+ * receiver reply is printed as a line such as "reply ERROR 2".
  *
  * Usage: fake_sender <scenario> [arguments]
  *   offer <name> <size>      send only an OFFER
@@ -31,7 +28,7 @@
 #define CHUNK_MAX_LEN 16384
 #define SHA256_LEN 32
 #define TRANSFER_ID 0x0BADF00Du
-#define PARTIAL_SIZE 100000         /* Offered size when only one chunk is sent */
+#define PARTIAL_SIZE 100000
 #define REPLY_TIMEOUT_S 30          /* Longer than the receiver's 15 s I/O timeout */
 
 enum {
@@ -90,7 +87,6 @@ static void send_chunk(const unsigned char *data, uint32_t length)
     send_bytes(data, length);
 }
 
-/* Send data as CHUNK messages of at most CHUNK_MAX_LEN bytes */
 static void send_chunks(const unsigned char *data, size_t length)
 {
     for (size_t done = 0; done < length;) {
@@ -106,7 +102,7 @@ static void send_finish(const unsigned char digest[SHA256_LEN])
     send_bytes(digest, SHA256_LEN);
 }
 
-/* Read and print the receiver's next message. Returns its type, or 0 if the connection ended. */
+/* Returns the reply type, or 0 if the connection ended */
 static int print_reply(void)
 {
     unsigned char type;
@@ -142,7 +138,6 @@ static int print_reply(void)
     return type;
 }
 
-/* Offer a file and stop unless the receiver accepts it */
 static void offer_accepted(const char *name, unsigned long long size)
 {
     send_offer(name, size);
@@ -150,7 +145,7 @@ static void offer_accepted(const char *name, unsigned long long size)
         exit(1);
 }
 
-/* Read a whole file into memory (test files are small) */
+/* Test files are small */
 static unsigned char *read_file(const char *path, size_t *length)
 {
     FILE *file = fopen(path, "rb");
@@ -181,7 +176,6 @@ static void sha256(const unsigned char *data, size_t length, unsigned char diges
     }
 }
 
-/* send and bad-hash: the whole file, then FINISH with the right or a wrong digest */
 static void send_file(const char *name, const char *path, int corrupt_hash)
 {
     size_t length;
@@ -198,7 +192,7 @@ static void send_file(const char *name, const char *path, int corrupt_hash)
     free(data);
 }
 
-/* cancel, drop and stall: offer PARTIAL_SIZE bytes but send only the first chunk */
+/* Offer PARTIAL_SIZE bytes but send one chunk */
 static void send_first_chunk(const char *name)
 {
     static unsigned char data[CHUNK_MAX_LEN];
@@ -261,7 +255,7 @@ int main(int argc, char **argv)
     } else if (strcmp(scenario, "drop") == 0 && argc == 3) {
         send_first_chunk(argv[2]);
         usleep(200 * 1000);
-        /* A zero linger time makes close() send a reset, like a crashed sender */
+        /* Zero linger: close() sends a reset, like a crash */
         struct linger reset = { .l_onoff = 1, .l_linger = 0 };
         setsockopt(fd, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
         printf("dropped\n");

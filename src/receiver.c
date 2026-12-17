@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 #define LISTEN_BACKLOG 16
-#define WAIT_POLL_MS 200        /* How often the background loops check whether to stop */
+#define WAIT_POLL_MS 200        /* Stop and Ctrl+C check interval */
 
 /* One connection handed from the accept loop to its thread */
 struct Connection {
@@ -34,7 +34,6 @@ enum Answer {
 
 static char receive_dir[PATH_BUF_LEN];
 
-/* The background listener started by receiver_start */
 static int listener = -1;
 static pthread_t accept_thread;
 static atomic_bool accept_stop_requested;
@@ -107,7 +106,6 @@ int receiver_start(const struct Peer *self)
     }
     running = true;
 
-    /* Answer discovery requests too, so senders can find this device */
     if (discovery_responder_start(self) < 0)
         fprintf(stderr, "Senders will not discover this device; they can still connect by IP.\n");
 
@@ -127,7 +125,6 @@ void receiver_stop(void)
     listener = -1;
     discovery_responder_stop();
 
-    /* Let transfers that are still running finish; Ctrl+C cancels them */
     int active = active_get();
     if (active > 0) {
         printf("Waiting for %d incoming transfer%s to finish. Press Ctrl+C to cancel.\n", active,
@@ -171,7 +168,7 @@ int receiver_wait(const struct Peer *self)
     return 0;
 }
 
-/* Background thread: accept senders and handle each connection in its own thread */
+/* One thread per connection */
 static void *accept_senders(void *argument)
 {
     (void)argument;
@@ -204,8 +201,7 @@ static void *accept_senders(void *argument)
         connection->fd = fd;
         connection->sender = source.sin_addr;
 
-        /* Count it before the thread starts so Ctrl+C and receiver_stop cannot miss it.
-         * While a transfer runs, Ctrl+C cancels it instead of quitting the program. */
+        /* Count before the thread starts so Ctrl+C and receiver_stop can't miss it */
         active_change(1);
         util_cancel_begin();
         if (util_start_thread(handle_connection, connection, true, NULL) < 0) {
@@ -442,9 +438,7 @@ static void cancel_to_sender(int fd, uint32_t transfer_id)
         net_drain_before_close(fd);
 }
 
-/* Report a failure. The sender may still be streaming chunks, and closing a socket with
- * unread bytes sends a TCP reset that can destroy the ERROR before the sender reads it,
- * so drain like after CANCEL. */
+/* Drain so unread chunks don't turn the close into a reset that drops the ERROR */
 static void error_to_sender(int fd, enum ErrorReason reason)
 {
     if (proto_send_error(fd, reason) == 0)

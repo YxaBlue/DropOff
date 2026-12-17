@@ -30,8 +30,7 @@ static void pair_peer(const struct Peer *peer);
 
 int cli_run(const struct Peer *self)
 {
-    /* Receive in the background the whole time, so this device can be found and sent to
-     * while the user browses the menu or sends a file. Sending still works if it fails. */
+    /* Sending still works if receiving can't start */
     receiver_start(self);
     printf("\n");
 

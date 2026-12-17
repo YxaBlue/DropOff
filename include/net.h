@@ -34,8 +34,8 @@ int net_has_data(int fd);
 /* Connect with a timeout; returns the socket or a negative code */
 int net_connect(const struct in_addr *address, uint16_t port, int timeout_ms);
 
-/* After sending CANCEL or ERROR: half-close and discard incoming bytes for a short time, so
- * the message is not lost to a TCP reset. The caller still closes the socket. */
+/* After CANCEL or ERROR: half-close and drain briefly so a TCP reset can't drop the message.
+ * The caller still closes the socket. */
 void net_drain_before_close(int fd);
 
 /* Describe a negative code for the user */

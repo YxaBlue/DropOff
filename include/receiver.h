@@ -3,18 +3,14 @@
 
 #include "proto.h"
 
-/* Start receiving in the background: listen for senders, answer discovery requests, and
- * handle each incoming transfer in its own thread, asking the user to accept each offer.
- * Received files go to ~/DropOff. Returns 0 (also if already running), or -1 if the port
- * could not be opened, for example because another DropOff on this machine uses it. */
+/* Listen, answer discovery and handle transfers in background threads. Files go to ~/DropOff.
+ * Returns 0, or -1 if the port is unavailable. */
 int receiver_start(const struct Peer *self);
 
-/* Stop listening and answering discovery, then wait for running transfers to finish. */
+/* Stop listening and wait for running transfers */
 void receiver_stop(void);
 
-/* Receive mode in the foreground: wait for files until Ctrl+C is pressed while no transfer
- * is active (Ctrl+C during a transfer cancels it instead). Starts receiving if needed.
- * Returns 0, or -1 if receiving could not start. */
+/* Wait for files until Ctrl+C with no transfer running. Returns -1 if receiving can't start. */
 int receiver_wait(const struct Peer *self);
 
 #endif /* DROPOFF_RECEIVER_H */

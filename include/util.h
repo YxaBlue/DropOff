@@ -46,10 +46,8 @@ long util_elapsed_ms(const struct timespec *start);
 /* Start a detached thread with SIGINT blocked so Ctrl+C always reaches the main thread */
 int util_start_thread(void *(*function)(void *), void *argument, bool detached, void *thread_out);
 
-/* Ctrl+C handling. Between util_cancel_begin and util_cancel_end (a transfer or receive mode;
- * calls may overlap from several threads) SIGINT only counts, so it cancels every running
- * transfer. When nothing is running it ends the program.
- * Code that wants to react remembers util_cancel_count() and compares it later. */
+/* While any begin/end pair is open, Ctrl+C only bumps util_cancel_count() (cancelling
+ * transfers); otherwise it quits. */
 int util_install_signals(void);
 void util_cancel_begin(void);
 void util_cancel_end(void);

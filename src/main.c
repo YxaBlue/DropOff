@@ -17,7 +17,7 @@ int main(int argc, char **argv)
 {
     const char *name = NULL;
 
-    /* Print each line as it is written even when stdout is a pipe (tests, "| tee log.txt") */
+    /* Line-buffer stdout even when piped (tests, tee) */
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     for (int i = 1; i < argc; i++) {

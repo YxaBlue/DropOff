@@ -18,7 +18,7 @@
 #define PROGRESS_STEP_PERCENT 10    /* Log a progress line every 10% when output is not a terminal */
 
 static atomic_uint sigint_count = 0;     /* Lock-free atomics are safe in a signal handler */
-static atomic_int cancel_users = 0;      /* Transfers and receive modes that want Ctrl+C */
+static atomic_int cancel_users = 0;      /* Open begin/end pairs */
 
 int util_copy_text(char *destination, size_t capacity, const char *source)
 {
@@ -221,7 +221,7 @@ static void handle_sigint(int signal_number)
     (void)signal_number;
     int saved_errno = errno;
 
-    /* With no transfer and no receive mode running, Ctrl+C keeps its normal meaning: quit */
+    /* Nothing running: quit as usual */
     if (atomic_load(&cancel_users) == 0) {
         signal(SIGINT, SIG_DFL);
         raise(SIGINT);
