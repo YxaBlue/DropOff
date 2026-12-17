@@ -12,7 +12,9 @@ local DISCOVER, ANNOUNCE, FINISH, CANCEL, CHUNK = 6, 7, 8, 9, 10
 local PAIR = 11
 
 -- Messages each side may send
-local from_sender = { [OFFER] = true, [CHUNK] = true, [FINISH] = true, [CANCEL] = true }
+local from_sender = {
+    [OFFER] = true, [CHUNK] = true, [FINISH] = true, [CANCEL] = true, [PAIR] = true,
+}
 local from_receiver = {
     [ACCEPT] = true, [DECLINE] = true, [SUCCESS] = true, [ERROR] = true, [CANCEL] = true,
 }
