@@ -55,6 +55,7 @@ struct View {
     char field[FIELD_LEN];
     size_t cursor;
     const char *confirm;        /* A yes/no question from the main thread, or NULL */
+    char confirm_title[128];
 };
 
 /* A question from a receiver thread, drawn over everything else */
@@ -141,12 +142,12 @@ static int text_columns(const char *text, size_t length)
     return columns;
 }
 
-/* Bytes that make up the first columns characters of text */
-static size_t bytes_for_columns(const char *text, int columns)
+/* Bytes that make up the first columns characters of text, reading at most length bytes */
+static size_t bytes_for_columns_n(const char *text, size_t length, int columns)
 {
     size_t i = 0;
     int seen = 0;
-    while (text[i] != '\0') {
+    while (i < length && text[i] != '\0') {
         if (((unsigned char)text[i] & 0xc0) != 0x80) {
             if (seen == columns)
                 break;
@@ -157,13 +158,23 @@ static size_t bytes_for_columns(const char *text, int columns)
     return i;
 }
 
-/* Write text cut or padded to exactly width columns */
-static void put_fit(const char *text, int width)
+static size_t bytes_for_columns(const char *text, int columns)
 {
-    size_t length = bytes_for_columns(text, width);
+    return bytes_for_columns_n(text, strlen(text), columns);
+}
+
+/* Write the first length bytes of text, cut or padded to exactly width columns */
+static void put_fit_n(const char *text, size_t length, int width)
+{
+    length = bytes_for_columns_n(text, length, width);
     put(text, length);
     for (int i = text_columns(text, length); i < width; i++)
         put(" ", 1);
+}
+
+static void put_fit(const char *text, int width)
+{
+    put_fit_n(text, strlen(text), width);
 }
 
 static void put_line(int row, int width, const char *style, const char *text)
@@ -181,19 +192,36 @@ static void put_rule(int row, int width, const char *label)
     put("\033[0m", 4);
 }
 
-/* Split text at newlines; returns the number of lines, up to max */
-static int split_lines(const char *text, const char **starts, size_t *lengths, int max)
+/* Split text into lines of at most width columns: at newlines, and at the last space
+ * that fits when a line is too long. Returns the number of lines, up to max. */
+static int wrap_text(const char *text, int width, const char **starts, size_t *lengths, int max)
 {
     int count = 0;
     while (*text != '\0' && count < max) {
-        const char *end = strchr(text, '\n');
-        size_t length = end == NULL ? strlen(text) : (size_t)(end - text);
-        starts[count] = text;
-        lengths[count] = length;
-        count++;
-        if (end == NULL)
-            break;
-        text = end + 1;
+        size_t remaining = strcspn(text, "\n");
+        const char *part = text;
+        do {
+            size_t take = bytes_for_columns_n(part, remaining, width);
+            if (take < remaining) {
+                size_t space = take;
+                while (space > 0 && part[space] != ' ')
+                    space--;
+                if (space > 0)
+                    take = space;
+            }
+            starts[count] = part;
+            lengths[count] = take;
+            count++;
+            part += take;
+            remaining -= take;
+            while (remaining > 0 && *part == ' ') {
+                part++;
+                remaining--;
+            }
+        } while (remaining > 0 && count < max);
+        text = part + remaining;
+        if (*text == '\n')
+            text++;
     }
     return count;
 }
@@ -217,7 +245,9 @@ static void draw_header(int columns)
 
 static void format_row(const struct Row *row, int columns, char *text, size_t capacity)
 {
-    int bar_width = columns >= 100 ? 24 : 12;
+    /* Narrow terminals get a shorter name and bar so the speed and time left still fit */
+    bool wide = columns >= 100;
+    int bar_width = wide ? 24 : 10;
     char bar[24 * 3 + 1];
     size_t used = 0;
     int filled = row->percent * bar_width / 100;
@@ -227,31 +257,25 @@ static void format_row(const struct Row *row, int columns, char *text, size_t ca
         used += 3;
     }
     bar[used] = '\0';
-    snprintf(text, capacity, " %-9s %-22.22s %s %3d%%  %s", row->label, row->name, bar,
-             row->percent, row->detail);
-}
-
-/* Lines the log needs for entry, wrapped at width */
-static int wrapped_lines(const struct LogLine *entry, int width)
-{
-    int columns = text_columns(entry->text, strlen(entry->text));
-    return columns == 0 ? 1 : (columns + width - 1) / width;
+    snprintf(text, capacity, " %-9s %-*.*s %s%4d%% %s", row->label, wide ? 22 : 10,
+             wide ? 22 : 10, row->name, bar, row->percent, row->detail);
 }
 
 static void draw_log(int first_row, int count, int columns)
 {
-    int width = columns - 1;
+    int width = columns - 2;
     int row = first_row + count - 1;
     unsigned shown = 0;
-    /* Newest at the bottom; wrap long lines */
+    /* Newest at the bottom */
     while (row >= first_row && shown < log_count && shown < LOG_CAPACITY) {
         const struct LogLine *entry = &log_lines[(log_count - 1 - shown) % LOG_CAPACITY];
-        int parts = wrapped_lines(entry, width);
+        const char *starts[8];
+        size_t lengths[8];
+        int parts = wrap_text(entry->text, width, starts, lengths, 8);
         for (int part = parts - 1; part >= 0 && row >= first_row; part--, row--) {
-            const char *start = entry->text + bytes_for_columns(entry->text, part * width);
             putf("\033[%d;1H\033[0m ", row);
             put(entry->error ? "\033[31m" : "", entry->error ? 5 : 0);
-            put_fit(start, width);
+            put_fit_n(starts[part], lengths[part], width + 1);
             put("\033[0m", 4);
         }
         shown++;
@@ -263,10 +287,10 @@ static void draw_log(int first_row, int count, int columns)
 /* A box in the middle of the screen; returns nothing, draws over what is there */
 static void draw_box(int lines, int columns, const char *title, const char *body, const char *keys_text)
 {
-    const char *starts[12];
-    size_t lengths[12];
-    int body_lines = split_lines(body, starts, lengths, 12);
+    const char *starts[14];
+    size_t lengths[14];
     int width = columns - 8 < 72 ? columns - 8 : 72;
+    int body_lines = wrap_text(body, width - 4, starts, lengths, 14);
     int height = body_lines + 4;    /* border, blank, keys, border */
     int top = (lines - height) / 2;
     int left = (columns - width) / 2 + 1;
@@ -277,17 +301,13 @@ static void draw_box(int lines, int columns, const char *title, const char *body
     put("\u2510", 3);
 
     for (int i = 0; i < body_lines + 2; i++) {
-        char line[NOTE_LEN] = "";
-        if (i < body_lines) {
-            size_t length = lengths[i] < sizeof(line) - 1 ? lengths[i] : sizeof(line) - 1;
-            memcpy(line, starts[i], length);
-            line[length] = '\0';
-        } else if (i == body_lines + 1) {
-            snprintf(line, sizeof(line), "%s", keys_text);
-        }
         putf("\033[%d;%dH\033[0;1m\u2502\033[0m ", top + 1 + i, left);
-        put(i == body_lines + 1 ? "\033[1m" : "", i == body_lines + 1 ? 4 : 0);
-        put_fit(line, width - 4);
+        if (i < body_lines) {
+            put_fit_n(starts[i], lengths[i], width - 4);
+        } else {
+            put(i == body_lines + 1 ? "\033[1m" : "", i == body_lines + 1 ? 4 : 0);
+            put_fit(i == body_lines + 1 ? keys_text : "", width - 4);
+        }
         put("\033[0;1m \u2502", strlen("\033[0;1m \u2502"));
     }
 
@@ -332,7 +352,7 @@ static void render_locked(void)
 
     const char *note_starts[8];
     size_t note_lengths[8];
-    int note_lines = split_lines(view.note, note_starts, note_lengths, 8);
+    int note_lines = wrap_text(view.note, columns - 2, note_starts, note_lengths, 8);
     int body = view.mode == MODE_MENU ? view.count : view.mode == MODE_TEXT ? 2 : 0;
     int need = 1 + note_lines + (body > 0 ? 1 + body : 0);
     int room = lines - 2 - 1 - 1 - transfer_lines - 3;
@@ -412,7 +432,7 @@ static void render_locked(void)
         draw_box(lines, columns, ask.title, ask.body, keys_text);
         cursor_row = 0;
     } else if (view.confirm != NULL) {
-        draw_box(lines, columns, view.title, view.confirm, "[y] Yes    [n] No");
+        draw_box(lines, columns, view.confirm_title, view.confirm, "[y] Yes    [n] No");
         cursor_row = 0;
     }
 
@@ -849,7 +869,7 @@ bool ui_confirm(const char *title, const char *question)
         pthread_mutex_unlock(&lock);
         return false;
     }
-    snprintf(view.title, sizeof(view.title), "%s", title);
+    snprintf(view.confirm_title, sizeof(view.confirm_title), "%s", title);
     view.confirm = question;
     bool result;
     while (true) {

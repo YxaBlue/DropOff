@@ -402,7 +402,7 @@ void util_progress_update(struct Progress *progress, uint64_t done)
         util_format_bytes((double)progress->total, total_text, sizeof(total_text));
         format_speed(progress, done, false, speed, sizeof(speed));
         char detail[192];
-        snprintf(detail, sizeof(detail), "%s of %s%s", done_text, total_text, speed);
+        snprintf(detail, sizeof(detail), "%s/%s%s", done_text, total_text, speed);
         ui_transfer_update(progress->ui_row, percent, detail);
         clock_gettime(CLOCK_MONOTONIC, &progress->last_print);
         return;

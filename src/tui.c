@@ -70,8 +70,11 @@ static int type_address(struct Peer *target)
             return -1;
         char copy[ADDRESS_LEN];
         snprintf(copy, sizeof(copy), "%s", text);   /* parsing cuts the text up */
-        if (cli_parse_target(copy, target) == 0)
+        if (cli_parse_target(copy, target) == 0) {
+            /* Show the address instead of the placeholder name "manual" */
+            inet_ntop(AF_INET, &target->address, target->nickname, sizeof(target->nickname));
             return 0;
+        }
         note = "That address doesn't work; the reason is under Activity. Try again.";
     }
 }
