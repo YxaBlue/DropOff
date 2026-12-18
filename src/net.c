@@ -32,10 +32,11 @@ static bool cancelled(void)
 
 /* Wait until the socket is ready for the given poll events.
  * Returns 0 when ready, or a negative code. */
-static int wait_for(int fd, short events, const struct timespec *start, int timeout_ms)
+static int wait_for(int fd, short events, const struct timespec *start, int timeout_ms,
+                    bool can_cancel)
 {
     while (true) {
-        if (cancelled())
+        if (can_cancel && cancelled())
             return NET_CANCELLED;
 
         long remaining = timeout_ms - util_elapsed_ms(start);
@@ -63,7 +64,9 @@ int net_send_all(int fd, const void *data, size_t length)
     const unsigned char *bytes = data;
     size_t offset = 0;
     while (offset < length) {
-        int result = wait_for(fd, POLLOUT, &start, thread_timeout_ms);
+        /* Once a message has started, finish it: a half-sent CHUNK followed by CANCEL
+         * would be read as chunk data */
+        int result = wait_for(fd, POLLOUT, &start, thread_timeout_ms, offset == 0);
         if (result != 0)
             return result;
 
@@ -91,7 +94,7 @@ int net_recv_all(int fd, void *data, size_t length)
     unsigned char *bytes = data;
     size_t offset = 0;
     while (offset < length) {
-        int result = wait_for(fd, POLLIN, &start, thread_timeout_ms);
+        int result = wait_for(fd, POLLIN, &start, thread_timeout_ms, true);
         if (result != 0)
             return result;
 
@@ -173,7 +176,7 @@ int net_connect(const struct in_addr *address, uint16_t port, int timeout_ms)
 
         struct timespec start;
         clock_gettime(CLOCK_MONOTONIC, &start);
-        int result = wait_for(fd, POLLOUT, &start, timeout_ms);
+        int result = wait_for(fd, POLLOUT, &start, timeout_ms, true);
         if (result != 0) {
             close(fd);
             return result;

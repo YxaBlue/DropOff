@@ -200,11 +200,7 @@ static int run_transfer(FILE *file, int fd, const char *filename, uint64_t size,
             return -1;
         }
 
-        result = proto_send_type(fd, CHUNK);
-        if (result == 0)
-            result = proto_send_u32(fd, (uint32_t)count);
-        if (result == 0)
-            result = net_send_all(fd, buffer, count);
+        result = proto_send_chunk(fd, buffer, count);
         if (result != 0) {
             util_progress_abort(&progress);
             if (result == NET_CANCELLED)
