@@ -50,7 +50,7 @@ static int choose_found(const char *title, const char *note, struct Peer *chosen
                              count > 0 ? note
                                        : "No devices found. Make sure DropOff is running on the "
                                          "other device and that it is on the same network.",
-                             items, count + 1, &selected, NULL, &key, NULL);
+                             items, count + 1, &selected, NULL, &key, NULL, false);
         if (choice < 0)
             return -1;
         if (choice < count) {
@@ -127,7 +127,7 @@ static void action_send(void)
         int choice = ui_menu("Send a file",
                              count > 0 ? "Choose who to send to."
                                        : "No paired devices yet. Search the network or type an address.",
-                             items, count + 2, &selected, NULL, &key, NULL);
+                             items, count + 2, &selected, NULL, &key, NULL, false);
         if (choice < 0)
             return;
 
@@ -181,7 +181,7 @@ static void action_paired(const struct Peer *self)
         int choice = ui_menu("Paired devices",
                              count > 0 ? "Enter sends a file to the device."
                                        : "No paired devices yet. Press d to find one.",
-                             items, count, &selected, "rd", &key, "r remove   d discover   Esc back");
+                             items, count, &selected, "rd", &key, "r remove   d discover   Esc back", false);
         if (choice < 0)
             return;
         if (key == 'd') {
@@ -207,11 +207,12 @@ static void action_paired(const struct Peer *self)
 int tui_run(const struct Peer *self)
 {
     char status[96];
-    if (receiver_start(self) == 0)
+    bool receiving = receiver_start(self) == 0;
+    if (receiving)
         snprintf(status, sizeof(status), "receiving on port %d", DROPOFF_PORT);
     else
         snprintf(status, sizeof(status), "not receiving");
-    ui_set_status(status);
+    ui_set_status(status, receiving);
 
     char directory[PATH_BUF_LEN] = "~/DropOff";
     util_receive_dir(directory, sizeof(directory));
@@ -224,7 +225,7 @@ int tui_run(const struct Peer *self)
     while (true) {
         int key;
         int choice = ui_menu("What would you like to do?", note, items, 4, &selected, "sdpq",
-                             &key, "s send   d discover   p paired   q quit");
+                             &key, "s send   d discover   p paired   q quit", true);
         if (choice == UI_QUIT)
             break;
         if (choice == UI_BACK) {

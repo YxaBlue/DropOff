@@ -23,7 +23,11 @@
 #define LOG_CAPACITY 300
 #define LOG_LINE_LEN 400
 #define KEY_QUEUE_LEN 64
-#define KEY_POLL_MS 250         /* Also how often a resize is noticed */
+#define KEY_POLL_MS 150         /* Also how often a resize is noticed and the pulse moves */
+#define PULSE_MS 300            /* One step of the "listening" pulse */
+#define SPLASH_STEP_MS 70       /* The parachute falls one row per step */
+#define SPLASH_HOLD_MS 700
+#define SPLASH_SPLIT 20         /* Columns of the parachute; the name sits to the right */
 #define ASK_REDRAW_MS 250       /* Countdown refresh */
 
 enum Mode { MODE_MENU, MODE_TEXT, MODE_BUSY };
@@ -54,6 +58,7 @@ struct View {
     char label[128];
     char field[FIELD_LEN];
     size_t cursor;
+    bool logo;                  /* Draw LOGO beside the menu */
     const char *confirm;        /* A yes/no question from the main thread, or NULL */
     char confirm_title[128];
 };
@@ -83,6 +88,44 @@ static int err_pipe[2] = { -1, -1 };
 
 static char nickname_text[64];
 static char status_text[128];
+static bool listening;          /* Receiving runs, so the pulse moves */
+static int pulse_shown = -1;
+static struct timespec pulse_start;
+
+/* Startup splash: a file floats down on a parachute next to the name */
+static const char *const SPLASH[] = {
+    "      ▄▄▄▄▄▄▄▄▄",
+    "   ▄█████████████▄",
+    "  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+    "   ╲      │      ╱    █▀▀▀▄                ▄▀▀▀▄  ▄▀▀  ▄▀▀",
+    "    ╲     │     ╱     █   █ █▄▀▀ ▄▀▀▄ █▀▀▄ █   █ ▀█▀▀ ▀█▀▀",
+    "     ╲    │    ╱      █▄▄▄▀ █    ▀▄▄▀ █▄▄▀ ▀▄▄▄▀  █    █",
+    "      ╲   │   ╱                       █",
+    "       ╲┌─┴─╮╱",
+    "        │ ══╰╮        peer-to-peer file drops",
+    "        │ ═══│        over your local network",
+    "        └────┘",
+};
+#define SPLASH_LINES 11
+#define SPLASH_WIDTH 58
+
+/* Beside the main menu */
+static const char *const LOGO[] = {
+    "     ┌──╮",
+    "     │ ═╰╮",
+    "     └───┘",
+    "┌───╮     ╭───┐",
+    "└───┴─────┴───┘",
+};
+#define LOGO_LINES 5
+#define LOGO_WIDTH 15
+
+/* In the empty Transfers line while receiving */
+static const char *const PULSE[] = { "   ·   ", "  (·)  ", " ((·)) ", "(((·)))" };
+
+/* In the incoming-file box */
+static const char *const FILE_ICON[] = { "┌─╮", "│≡╰╮", "└──┘" };
+#define ICON_WIDTH 6            /* Icon plus a gap before the text */
 static struct Row rows[MAX_ROWS];
 static struct View view;
 static struct Ask ask;
@@ -285,12 +328,16 @@ static void draw_log(int first_row, int count, int columns)
 }
 
 /* A box in the middle of the screen; returns nothing, draws over what is there */
-static void draw_box(int lines, int columns, const char *title, const char *body, const char *keys_text)
+static void draw_box(int lines, int columns, const char *title, const char *body,
+                     const char *keys_text, bool icon)
 {
     const char *starts[14];
     size_t lengths[14];
     int width = columns - 8 < 72 ? columns - 8 : 72;
-    int body_lines = wrap_text(body, width - 4, starts, lengths, 14);
+    int indent = icon ? ICON_WIDTH : 0;
+    int body_lines = wrap_text(body, width - 4 - indent, starts, lengths, 14);
+    for (; icon && body_lines < 3; body_lines++)
+        lengths[body_lines] = 0;    /* room for the icon above the keys */
     int height = body_lines + 4;    /* border, blank, keys, border */
     int top = (lines - height) / 2;
     int left = (columns - width) / 2 + 1;
@@ -303,7 +350,12 @@ static void draw_box(int lines, int columns, const char *title, const char *body
     for (int i = 0; i < body_lines + 2; i++) {
         putf("\033[%d;%dH\033[0;1m\u2502\033[0m ", top + 1 + i, left);
         if (i < body_lines) {
-            put_fit_n(starts[i], lengths[i], width - 4);
+            if (icon) {
+                put("\033[1;36m", 7);
+                put_fit(i < 3 ? FILE_ICON[i] : "", indent);
+                put("\033[0m", 4);
+            }
+            put_fit_n(starts[i], lengths[i], width - 4 - indent);
         } else {
             put(i == body_lines + 1 ? "\033[1m" : "", i == body_lines + 1 ? 4 : 0);
             put_fit(i == body_lines + 1 ? keys_text : "", width - 4);
@@ -382,10 +434,17 @@ static void render_locked(void)
             view.top = view.selected;
         if (visible > 0 && view.selected >= view.top + visible)
             view.top = view.selected - visible + 1;
+        /* The logo needs the blank line and four items, and the list must fit whole */
+        bool boxed = ask.active || view.confirm != NULL;    /* a box would cut through it */
+        bool logo = view.logo && !boxed && content == need && end - (row - 1) >= LOGO_LINES;
+        int logo_top = end - LOGO_LINES;
         for (int i = view.top; i < view.count && row < end; i++) {
             bool chosen = i == view.selected;
             snprintf(line, sizeof(line), " %s %s", chosen ? "\u276f" : " ", view.items[i]);
-            put_line(row++, columns, chosen ? "\033[1;7m" : "", line);
+            put_line(row++, logo ? columns - LOGO_WIDTH - 2 : columns, chosen ? "\033[1;7m" : "", line);
+        }
+        for (int i = 0; logo && i < LOGO_LINES; i++) {
+            putf("\033[%d;%dH\033[1;36m%s\033[0m", logo_top + i, columns - LOGO_WIDTH, LOGO[i]);
         }
     } else if (view.mode == MODE_TEXT && row + 1 < end + 1) {
         snprintf(line, sizeof(line), " %s", view.label);
@@ -407,7 +466,15 @@ static void render_locked(void)
     put_line(row++, columns, "", "");
     put_rule(row++, columns, "Transfers");
     if (used_rows == 0) {
-        put_line(row++, columns, "\033[2m", " No transfers right now.");
+        if (listening) {
+            pulse_shown = (int)(util_elapsed_ms(&pulse_start) / PULSE_MS % 4);
+            putf("\033[%d;1H\033[0m \033[1;36m%s\033[0;2m  ", row, PULSE[pulse_shown]);
+            put_fit("No transfers right now.", columns - 10);
+            put("\033[0m", 4);
+            row++;
+        } else {
+            put_line(row++, columns, "\033[2m", " No transfers right now.");
+        }
     } else {
         for (int i = 0; i < MAX_ROWS; i++) {
             if (!rows[i].used)
@@ -429,10 +496,10 @@ static void render_locked(void)
         char keys_text[96];
         snprintf(keys_text, sizeof(keys_text), "[y] Accept    [n] Decline    (declines in %ld s)",
                  left_ms > 0 ? (left_ms + 999) / 1000 : 0);
-        draw_box(lines, columns, ask.title, ask.body, keys_text);
+        draw_box(lines, columns, ask.title, ask.body, keys_text, true);
         cursor_row = 0;
     } else if (view.confirm != NULL) {
-        draw_box(lines, columns, view.confirm_title, view.confirm, "[y] Yes    [n] No");
+        draw_box(lines, columns, view.confirm_title, view.confirm, "[y] Yes    [n] No", false);
         cursor_row = 0;
     }
 
@@ -527,6 +594,13 @@ static void *read_keys(void *argument)
             render_locked();
         }
 
+        /* Move the pulse when its step changed and the Transfers line shows it */
+        bool idle = true;
+        for (int i = 0; i < MAX_ROWS; i++)
+            idle = idle && !rows[i].used;
+        if (listening && idle && util_elapsed_ms(&pulse_start) / PULSE_MS % 4 != pulse_shown)
+            render_locked();
+
         /* Ctrl+C cancels running transfers, an open question included */
         if (key == KEY_NONE || (key == KEY_CTRL_C && util_cancel_request())) {
             pthread_mutex_unlock(&lock);
@@ -579,10 +653,47 @@ static void start_screen_locked(enum Mode mode, const char *title, const char *n
         drop_keys = false;
     }
     view.mode = mode;
+    view.logo = false;
     view.confirm = NULL;
     snprintf(view.title, sizeof(view.title), "%s", title);
     snprintf(view.note, sizeof(view.note), "%s", note != NULL ? note : "");
     snprintf(view.hints, sizeof(view.hints), "%s", hints);
+}
+
+/* ---- Splash ---- */
+
+static void draw_splash(int lines, int columns, int fall)
+{
+    frame_len = 0;
+    put("\033[?2026h\033[2J", 12);
+    int top = (lines - SPLASH_LINES) / 2 + 1;
+    int left = (columns - SPLASH_WIDTH) / 2 + 1;
+    for (int i = 0; i < SPLASH_LINES; i++) {
+        size_t split = bytes_for_columns(SPLASH[i], SPLASH_SPLIT);
+        if (top + i - fall >= 1) {
+            putf("\033[%d;%dH\033[0m", top + i - fall, left);
+            put(SPLASH[i], split);
+        }
+        if (SPLASH[i][split] != '\0') {
+            putf("\033[%d;%dH%s", top + i, left + SPLASH_SPLIT, i < 7 ? "\033[1;36m" : "\033[0;2m");
+            put(SPLASH[i] + split, strlen(SPLASH[i] + split));
+        }
+    }
+    put("\033[0m\033[?2026l", 12);
+    term_write(frame, frame_len);
+}
+
+/* The parachute floats down; any key skips the rest */
+static void play_splash(int lines, int columns)
+{
+    if (columns < SPLASH_WIDTH + 2 || lines < SPLASH_LINES + 2)
+        return;
+    for (int fall = (lines + SPLASH_LINES) / 2; fall >= 0; fall--) {
+        draw_splash(lines, columns, fall);
+        if (term_read_key(SPLASH_STEP_MS) != KEY_NONE)
+            return;
+    }
+    term_read_key(SPLASH_HOLD_MS);
 }
 
 /* ---- Public ---- */
@@ -605,6 +716,9 @@ bool ui_start(const char *nickname)
         term_close();
         goto fail;
     }
+
+    clock_gettime(CLOCK_MONOTONIC, &pulse_start);
+    play_splash(lines, columns);
 
     /* From here on, everything printed lands in the activity log */
     fflush(stdout);
@@ -671,8 +785,9 @@ bool ui_active(void)
     return result;
 }
 
-void ui_set_status(const char *text)
+void ui_set_status(const char *text, bool receiving)
 {
+    listening = receiving;
     pthread_mutex_lock(&lock);
     snprintf(status_text, sizeof(status_text), "%s", text);
     render_locked();
@@ -718,7 +833,7 @@ void ui_transfer_end(int row)
 }
 
 int ui_menu(const char *title, const char *note, const char *const *items, int count,
-            int *selected, const char *keys_allowed, int *key, const char *hints)
+            int *selected, const char *keys_allowed, int *key, const char *hints, bool logo)
 {
     pthread_mutex_lock(&lock);
     if (!active) {
@@ -729,6 +844,7 @@ int ui_menu(const char *title, const char *note, const char *const *items, int c
     snprintf(hint_text, sizeof(hint_text), "\u2191\u2193 move   Enter select   %s",
              hints != NULL ? hints : "Esc back");
     start_screen_locked(MODE_MENU, title, note, hint_text);
+    view.logo = logo;
     view.count = count < MAX_ITEMS ? count : MAX_ITEMS;
     for (int i = 0; i < view.count; i++)
         snprintf(view.items[i], sizeof(view.items[i]), "%s", items[i]);

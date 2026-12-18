@@ -19,8 +19,8 @@ typedef void (*UiComplete)(char *text, size_t capacity, char *note, size_t note_
 bool ui_start(const char *nickname);
 void ui_stop(void);
 bool ui_active(void);
-/* Text at the right of the title bar */
-void ui_set_status(const char *text);
+/* Text at the right of the title bar; receiving makes the idle pulse move */
+void ui_set_status(const char *text, bool receiving);
 
 /* Transfer rows. ui_transfer_begin returns -1 when the interface is off or full. */
 int ui_transfer_begin(const char *label, const char *name);
@@ -32,9 +32,9 @@ void ui_transfer_end(int row);
 /* A list moved through with the arrow keys. Enter returns the chosen index with *key set to
  * KEY_ENTER; a key listed in keys returns the current index with *key set to that key.
  * Otherwise returns UI_BACK or UI_QUIT. *selected keeps the cursor between calls.
- * hints replaces "Esc back" in the key bar. */
+ * hints replaces "Esc back" in the key bar. logo draws the DropOff logo beside the list. */
 int ui_menu(const char *title, const char *note, const char *const *items, int count,
-            int *selected, const char *keys, int *key, const char *hints);
+            int *selected, const char *keys, int *key, const char *hints, bool logo);
 /* A one-line text field, prefilled with text. Returns 0, UI_BACK or UI_QUIT. */
 int ui_text(const char *title, const char *note, const char *label, char *text,
             size_t capacity, UiComplete complete);
