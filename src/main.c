@@ -1,5 +1,6 @@
 #include "cli.h"
 #include "peers.h"
+#include "tui.h"
 #include "ui.h"
 #include "util.h"
 
@@ -13,7 +14,7 @@ static void print_usage(const char *program)
     printf("Usage: %s [--name <nickname>] [--plain]\n\n", program);
     printf("  --name <nickname>   Set this device's nickname (1 to %d letters, digits, '.', '_' or '-').\n"
            "                      It is saved in ~/.dropoff/self.conf.\n", MAX_NICKNAME_LEN);
-    printf("  --plain             Don't show the transfer panel at the bottom of the terminal.\n");
+    printf("  --plain             Use the numbered text menu instead of the full-screen one.\n");
 }
 
 int main(int argc, char **argv)
@@ -60,9 +61,12 @@ int main(int argc, char **argv)
     if (peers_load_self(name, &self) < 0)
         return EXIT_FAILURE;
 
-    if (!plain)
-        ui_start(self.nickname);
-    int result = cli_run(&self);
-    ui_stop();
+    int result;
+    if (!plain && ui_start(self.nickname)) {
+        result = tui_run(&self);
+        ui_stop();
+    } else {
+        result = cli_run(&self);
+    }
     return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -55,6 +55,11 @@ int util_install_signals(void);
 void util_cancel_begin(void);
 void util_cancel_end(void);
 unsigned util_cancel_count(void);
+/* "1.5 MiB" style text for a byte count */
+void util_format_bytes(double bytes, char *text, size_t capacity);
+
+/* Ctrl+C pressed as a key: cancel like SIGINT does. Returns false when nothing runs. */
+bool util_cancel_request(void);
 
 /* Progress of one transfer: "X of Y bytes (P%), speed, time left" */
 struct Progress {

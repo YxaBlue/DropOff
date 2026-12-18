@@ -297,3 +297,36 @@ static int report_decision(int fd, enum MessageType message, uint32_t transfer_i
 
     return -1;
 }
+
+int sender_pair(const struct Peer *self, const struct Peer *peer)
+{
+    net_set_timeout(TIMEOUT_IO_MS);
+    int fd = net_connect(&peer->address, peer->port, TIMEOUT_CONNECT_MS);
+    if (fd < 0) {
+        fprintf(stderr, "Unable to connect to %s for pairing: %s.\n", peer->nickname,
+                net_error_text(fd));
+        return -1;
+    }
+
+    // Wait until the receiver has displayed the pairing notification
+    int result = proto_send_pair(fd, self->nickname);
+    enum MessageType response;
+    if (result == 0)
+        result = proto_recv_type(fd, &response);
+    close(fd);
+    if (result != 0) {
+        fprintf(stderr, "Unable to notify %s about pairing: %s.\n", peer->nickname,
+                net_error_text(result));
+        return -1;
+    }
+    if (response != SUCCESS) {
+        fprintf(stderr, "%s did not acknowledge the pairing notification.\n", peer->nickname);
+        return -1;
+    }
+
+    // Remember the receiver after it acknowledges the notification
+    if (peers_add(peer) < 0)
+        return -1;
+    printf("Paired with %s.\n", peer->nickname);
+    return 0;
+}

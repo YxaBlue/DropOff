@@ -17,4 +17,8 @@ struct FileList {
 int files_collect(const char *input, struct FileList *list);
 void files_free(struct FileList *list);
 
+/* Tab completion for a typed path: extend text as far as the matches agree, and list
+ * the choices in note when there are several */
+void files_complete(char *text, size_t capacity, char *note, size_t note_capacity);
+
 #endif /* DROPOFF_FILES_H */

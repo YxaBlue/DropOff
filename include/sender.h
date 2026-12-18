@@ -17,4 +17,8 @@ int sender_send_file(struct Peer *target, bool paired, const char *path);
  * Ctrl+C or an unreachable device does. Returns 0 only if every file was verified. */
 int sender_send_files(struct Peer *target, bool paired, char *const *paths, size_t count);
 
+/* Tell a discovered device we are pairing, then save it once it acknowledges.
+ * Returns 0, or -1 with the reason printed. */
+int sender_pair(const struct Peer *self, const struct Peer *peer);
+
 #endif /* DROPOFF_SENDER_H */

@@ -314,6 +314,14 @@ void util_cancel_end(void)
     atomic_fetch_sub(&cancel_users, 1);
 }
 
+bool util_cancel_request(void)
+{
+    if (atomic_load(&cancel_users) == 0)
+        return false;
+    atomic_fetch_add(&sigint_count, 1);
+    return true;
+}
+
 unsigned util_cancel_count(void)
 {
     return atomic_load(&sigint_count);
@@ -337,7 +345,7 @@ void util_progress_start(struct Progress *progress, const char *label, const cha
 }
 
 /* 1536 -> "1.5 KiB" */
-static void format_bytes(double bytes, char *text, size_t capacity)
+void util_format_bytes(double bytes, char *text, size_t capacity)
 {
     static const char *units[] = { "B", "KiB", "MiB", "GiB" };
     int unit = 0;
@@ -369,7 +377,7 @@ static void format_speed(const struct Progress *progress, uint64_t done, bool fi
     double rate = (double)done * 1000.0 / (double)elapsed;
     char speed[32];
     char time[32];
-    format_bytes(rate, speed, sizeof(speed));
+    util_format_bytes(rate, speed, sizeof(speed));
     if (finished) {
         format_duration(elapsed / 1000, time, sizeof(time));
         snprintf(text, capacity, ", %s/s, took %s", speed, time);
@@ -390,8 +398,8 @@ void util_progress_update(struct Progress *progress, uint64_t done)
         char done_text[32];
         char total_text[32];
         char speed[96];
-        format_bytes((double)done, done_text, sizeof(done_text));
-        format_bytes((double)progress->total, total_text, sizeof(total_text));
+        util_format_bytes((double)done, done_text, sizeof(done_text));
+        util_format_bytes((double)progress->total, total_text, sizeof(total_text));
         format_speed(progress, done, false, speed, sizeof(speed));
         char detail[192];
         snprintf(detail, sizeof(detail), "%s of %s%s", done_text, total_text, speed);
