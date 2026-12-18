@@ -20,7 +20,6 @@ static int read_choice(void);
 static int read_input(const char *prompt, char *line, size_t capacity);
 static void print_peers(const struct Peer *peers, int count);
 static int parse_number(const char *text, int low, int high);
-static int parse_manual_target(char *text, struct Peer *target);
 static int ask_manual_target(struct Peer *target);
 static int pick_from_list(const struct Peer *peers, int count, const char *prompt, struct Peer *chosen);
 static int choose_target(struct Peer *target, bool *paired);
@@ -28,7 +27,6 @@ static void action_send(void);
 static void action_receive(const struct Peer *self);
 static void action_discover(const struct Peer* self);
 static void action_pairing(const struct Peer* self);
-static void pair_peer(const struct Peer* self, const struct Peer* peer);
 
 int cli_run(const struct Peer *self)
 {
@@ -158,7 +156,7 @@ static int pick_from_list(const struct Peer *peers, int count, const char *promp
 }
 
 /* Parse "<ip> [port]" into a target; prints the reason when it is not valid */
-static int parse_manual_target(char *text, struct Peer *target)
+int cli_parse_target(char *text, struct Peer *target)
 {
     char *address_text = strtok(text, " \t");
     char *port_text = strtok(NULL, " \t");
@@ -194,7 +192,7 @@ static int ask_manual_target(struct Peer *target)
         if (read_input("IP address and optional port (for example 192.168.1.42 45455): ", line,
                        sizeof(line)) < 0 || line[0] == '\0')
             return -1;
-        if (parse_manual_target(line, target) == 0)
+        if (cli_parse_target(line, target) == 0)
             return 0;
     }
 }
@@ -249,7 +247,7 @@ static int choose_target(struct Peer *target, bool *paired)
             continue;
         }
         if (strncmp(line, "connect ", 8) == 0) {
-            if (parse_manual_target(line + 8, target) == 0) {
+            if (cli_parse_target(line + 8, target) == 0) {
                 *paired = false;
                 return 0;
             }
@@ -292,38 +290,6 @@ static void action_receive(const struct Peer *self)
     receiver_wait(self);
 }
 
-// Notify the receiver before saving a discovered device
-static void pair_peer(const struct Peer* self, const struct Peer* peer)
-{
-    net_set_timeout(TIMEOUT_IO_MS);
-    int fd = net_connect(&peer->address, peer->port, TIMEOUT_CONNECT_MS);
-    if (fd < 0) {
-        fprintf(stderr, "Unable to connect to %s for pairing: %s.\n", peer->nickname,
-                net_error_text(fd));
-        return;
-    }
-
-    // Wait until the receiver has displayed the pairing notification
-    int result = proto_send_pair(fd, self->nickname);
-    enum MessageType response;
-    if (result == 0)
-        result = proto_recv_type(fd, &response);
-    close(fd);
-    if (result != 0) {
-        fprintf(stderr, "Unable to notify %s about pairing: %s.\n", peer->nickname,
-                net_error_text(result));
-        return;
-    }
-    if (response != SUCCESS) {
-        fprintf(stderr, "%s did not acknowledge the pairing notification.\n", peer->nickname);
-        return;
-    }
-
-    // Remember the receiver after it acknowledges the notification
-    if (peers_add(peer) == 0)
-        printf("Paired with %s.\n", peer->nickname);
-}
-
 static void action_discover(const struct Peer* self)
 {
     struct Peer found[MAX_PEERS];
@@ -345,7 +311,7 @@ static void action_discover(const struct Peer* self)
     struct Peer chosen;
     if (pick_from_list(found, count, "Enter a number to pair with a device, or press Enter to go back: ",
                        &chosen))
-        pair_peer(self, &chosen);
+        sender_pair(self, &chosen);
 }
 
 static void action_pairing(const struct Peer* self)

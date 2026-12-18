@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <ftw.h>
 #include <glob.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,4 +139,56 @@ void files_free(struct FileList *list)
         free(list->paths[i]);
     free(list->paths);
     memset(list, 0, sizeof(*list));
+}
+
+void files_complete(char *text, size_t capacity, char *note, size_t note_capacity)
+{
+    if (strpbrk(text, "*?[") != NULL)
+        return;     /* already a pattern */
+
+    char pattern[PATH_MAX + 2];
+    snprintf(pattern, sizeof(pattern), "%s*", text);
+    glob_t matches;
+    if (glob(pattern, GLOB_TILDE | GLOB_MARK, NULL, &matches) != 0) {
+        snprintf(note, note_capacity, "Nothing matches.");
+        return;
+    }
+
+    /* Longest start shared by every match */
+    size_t common = strlen(matches.gl_pathv[0]);
+    for (size_t i = 1; i < matches.gl_pathc; i++) {
+        size_t same = 0;
+        while (same < common && matches.gl_pathv[i][same] == matches.gl_pathv[0][same])
+            same++;
+        common = same;
+    }
+    if (common < capacity) {
+        memcpy(text, matches.gl_pathv[0], common);
+        text[common] = '\0';
+    }
+
+    if (matches.gl_pathc > 1) {
+        size_t used = 0;
+        for (size_t i = 0; i < matches.gl_pathc && used + 1 < note_capacity; i++) {
+            const char *path = matches.gl_pathv[i];
+            size_t length = strlen(path);
+            /* Show just the name; a folder keeps its trailing slash */
+            size_t start = length > 1 ? length - 1 : 0;
+            while (start > 0 && path[start - 1] != '/')
+                start--;
+            const char *name = path + start;
+            int written = snprintf(note + used, note_capacity - used, "%s%s",
+                                   i == 0 ? "" : (i % 4 == 0 ? "\n" : "    "), name);
+            if (written < 0)
+                break;
+            used += (size_t)written;
+            if (i == 15 && matches.gl_pathc > 16) {
+                snprintf(note + (used < note_capacity ? used : note_capacity - 1),
+                         note_capacity - (used < note_capacity ? used : note_capacity - 1),
+                         "\n... and %zu more", matches.gl_pathc - 16);
+                break;
+            }
+        }
+    }
+    globfree(&matches);
 }

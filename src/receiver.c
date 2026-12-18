@@ -1,6 +1,7 @@
 #include "receiver.h"
 #include "discovery.h"
 #include "input.h"
+#include "ui.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -54,7 +55,8 @@ static void receive_transfer(int fd, const struct in_addr *sender);
 static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t size,
                             const char *path, const struct in_addr *sender, unsigned cancel_base);
 static int lock_prompt(long timeout_ms, unsigned cancel_base);
-static int receive_chunks(int fd, FILE *file, uint32_t transfer_id, uint64_t size);
+static int receive_chunks(int fd, FILE *file, const char *filename, uint32_t transfer_id,
+                          uint64_t size);
 static int verify_file(int fd, FILE *file, uint32_t transfer_id);
 static int active_get(void);
 static void active_change(int delta);
@@ -359,7 +361,7 @@ static void receive_transfer(int fd, const struct in_addr *sender)
     }
 
     /* 0 = saved, REASON_* = tell the sender, -1 = the connection is gone or we cancelled */
-    int outcome = receive_chunks(fd, file, transfer_id, size);
+    int outcome = receive_chunks(fd, file, filename, transfer_id, size);
     if (outcome == 0)
         outcome = verify_file(fd, file, transfer_id);
 
@@ -400,6 +402,25 @@ static int lock_prompt(long timeout_ms, unsigned cancel_base)
     return 0;
 }
 
+/* The full-screen version of the question: a box with y and n keys */
+static enum Answer ask_in_ui(const char *filename, uint64_t size, const char *path,
+                             const char *address, const struct timespec *start,
+                             unsigned cancel_base)
+{
+    char size_text[32];
+    util_format_bytes((double)size, size_text, sizeof(size_text));
+    char body[PATH_BUF_LEN + 512];
+    snprintf(body, sizeof(body), "%s wants to send you a file.\n\n  %s  (%s)\n\nSave to: %s",
+             address, filename, size_text, path);
+
+    switch (ui_ask("Incoming file", body, TIMEOUT_PROMPT_MS - util_elapsed_ms(start), cancel_base)) {
+        case UI_YES: return ANSWER_ACCEPT;
+        case UI_NO: return ANSWER_DECLINE;
+        case UI_CANCELLED: return ANSWER_CANCELLED;
+        default: return ANSWER_TIMEOUT;
+    }
+}
+
 /* Show the offer and ask whether to accept. The whole wait, including waiting for another
  * offer's prompt to finish, is limited to TIMEOUT_PROMPT_MS. */
 static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t size,
@@ -419,6 +440,12 @@ static enum Answer ask_user(uint32_t transfer_id, const char *filename, uint64_t
            transfer_id, address, filename, size, path);
 
     enum Answer answer = ANSWER_TIMEOUT;
+    if (ui_active()) {
+        answer = ask_in_ui(filename, size, path, address, &start, cancel_base);
+        pthread_mutex_unlock(&prompt_lock);
+        return answer;
+    }
+
     while (true) {
         long remaining = TIMEOUT_PROMPT_MS - util_elapsed_ms(&start);
         if (remaining <= 0)
@@ -473,10 +500,11 @@ static void error_to_sender(int fd, enum ErrorReason reason)
 
 /* Save CHUNK messages until size bytes arrived.
  * Returns 0, a REASON_* code to send to the sender, or -1 if nothing more can be sent. */
-static int receive_chunks(int fd, FILE *file, uint32_t transfer_id, uint64_t size)
+static int receive_chunks(int fd, FILE *file, const char *filename, uint32_t transfer_id,
+                          uint64_t size)
 {
     struct Progress progress;
-    util_progress_start(&progress, "Receiving", transfer_id, size);
+    util_progress_start(&progress, "Receiving", filename, transfer_id, size);
 
     unsigned char buffer[CHUNK_MAX_LEN];
     uint64_t received = 0;

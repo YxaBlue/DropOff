@@ -66,6 +66,8 @@ int proto_send_type(int fd, enum MessageType type);
 int proto_recv_type(int fd, enum MessageType *type);
 int proto_send_u32(int fd, uint32_t value);
 int proto_recv_u32(int fd, uint32_t *value);
+/* A whole CHUNK message (type, length, payload); length is at most CHUNK_MAX_LEN */
+int proto_send_chunk(int fd, const void *data, size_t length);
 int proto_send_error(int fd, enum ErrorReason reason);
 int proto_recv_reason(int fd, uint8_t *reason);
 int proto_send_cancel(int fd, uint32_t transfer_id);
