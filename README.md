@@ -102,17 +102,21 @@ Run on two machines on the same network:
 ./build/dropoff --name bob
 ```
 
-As soon as it starts, DropOff receives in the background: it answers discovery and accepts senders while you use the menu or send a file yourself. When a file arrives, it asks `Accept this file? (y/n)`. The next line you type answers that question, then the menu prompt comes back. If port 45455 is already taken (for example by a second DropOff on the same machine), it says so and can still send.
+As soon as it starts, DropOff receives in the background: it answers discovery and accepts senders while you do anything else. If port 45455 is already taken (for example by a second DropOff on the same machine), it says so and can still send.
 
-Everything else is done from the menu:
+In a terminal it runs full screen. The top shows the current screen, the middle a progress bar for each running transfer (sending and receiving), and the bottom an activity log and the keys you can press. Move with the arrow keys and press Enter, or use the shortcut letters:
 
-| Menu | What it does |
+| Screen | Keys |
 |---|---|
-| `1` Send a file | Pick a paired device, `d` to discover nearby devices, or `m` (or `connect <ip> [port]`) to type an address. Then enter a file, a folder (every file inside is sent) or a pattern such as `~/pics/*.jpg`. Each file is offered separately. Press Ctrl+C to cancel. Incoming files keep arriving meanwhile. |
-| `2` Wait for files | Stay on a waiting screen instead of the menu. Each offer asks `y/n` (declined after 60 s). Press Ctrl+C to go back to the menu, or to cancel a running transfer. |
-| `3` Discover devices | Broadcast DISCOVER and list the devices that answer. Enter a number to pair with one. |
-| `4` Paired devices | List the address book, `d` to discover and pair, `r` to remove a pairing. |
-| `0` Exit | Stops receiving. Waits for incoming transfers that are still running. |
+| Main menu | `s` Send a file, `d` Discover devices, `p` Paired devices, `q` Quit (Esc asks first) |
+| Send a file | Pick a paired device, *Search the network...*, or *Type an IP address...* (add a port after a space if needed). Then type a file, a folder (every file inside is sent) or a pattern such as `~/pics/*.jpg`. Tab completes the path. |
+| Discover devices | Lists the devices that answer. Enter pairs with one. |
+| Paired devices | Enter sends a file to the device, `r` removes it (asks first), `d` discovers more. |
+| Incoming file | A box pops up over any screen: `y` accepts, `n` declines. It declines on its own after 60 s. |
+
+Esc goes back. Each file is offered separately, and incoming files keep arriving while you send.
+
+`--plain` uses the numbered text menu instead (`1` send, `2` wait for files, `3` discover, `4` paired devices, `0` exit). It is also used when input or output is not a terminal (scripts and the tests) or the window is smaller than 60×16.
 
 `--name <nickname>` sets and saves this device's nickname. Without it, the saved name (or the hostname) is used.
 
@@ -153,6 +157,7 @@ dropoff/
 | Integrity and pairing | `hash.c/.h`, `peers.c/.h` | M4 | SHA-256, address book on disk |
 | CLI and build | `main.c`, `cli.c/.h`, `Makefile` | M5 | Commands, integration, Makefile |
 | Keyboard input | `input.c/.h` | M3 | One reader thread for stdin, so the menu and incoming-file questions share the keyboard |
+| Full-screen interface | `ui.c/.h`, `tui.c/.h`, `term.c/.h` | M3 | Screens, transfer bars, activity log and the incoming-file box; `term.c` reads raw keys |
 | Tests and docs | `tests/`, `docs/` | M5 | Test plan, Wireshark, report, demo. `make test` runs `run_tests.sh` and `failure_tests.sh` (receiver failures, using `fake_sender.c`) |
 
 Task assignments and progress are in the **DropOff Task Tracker** spreadsheet. Task IDs look like `T07`.

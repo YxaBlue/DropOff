@@ -46,6 +46,17 @@ int proto_recv_u32(int fd, uint32_t *value)
     return 0;
 }
 
+int proto_send_chunk(int fd, const void *data, size_t length)
+{
+    /* One write, so a cancel can never split the message */
+    unsigned char message[1 + 4 + CHUNK_MAX_LEN];
+    uint32_t wire = htonl((uint32_t)length);
+    message[0] = (uint8_t)CHUNK;
+    memcpy(message + 1, &wire, sizeof(wire));
+    memcpy(message + 5, data, length);
+    return net_send_all(fd, message, 5 + length);
+}
+
 int proto_send_error(int fd, enum ErrorReason reason)
 {
     uint8_t value = (uint8_t)reason;
